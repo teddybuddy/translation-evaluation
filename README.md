@@ -58,7 +58,7 @@ A question and its options are rated together as one translation. An expert sees
 
 Import all bidders together. Importing a language pair again replaces its earlier translations.
 
-To rate a sample, enter the number of questions and a seed. Every bidder and source language gets the same question ids. Once a pair has ratings, its translations are locked.
+Choose **All questions** or a **Random sample**, for example 50 of 187. The sample is drawn once, so every bidder, source and target language gets the same question ids. The ids are shown before import, and the sample number is recorded in the `selection` column of the **Pairs** tab. To change the selection, import again before rating starts. Once a pair has ratings, its translations are locked.
 
 ## Scoring
 

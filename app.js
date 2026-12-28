@@ -467,8 +467,11 @@
       '<div class="panel">' + picker('src', '1. Source folder', 'Contains source_english.csv and source_hindi.csv') +
       picker('refs', '2. Reference folder (optional)', 'Contains files such as reference_tamil.csv. Skip this if they are in the source folder.') +
       picker('dir', '3. Bidder folder', 'Contains one folder per bidder, with files such as vendor_english_tamil.csv') +
-      '<div class="row"><label class="field">Questions to sample<input id="n" type="number" min="1" placeholder="All questions"></label><label class="field">Sample seed<input id="seed" value="1"></label></div>' +
-      '<p class="small soft">The same questions are sampled for every bidder and language. Record the seed so the sample can be repeated.</p></div><div id="found"></div></div>';
+      '<fieldset><legend>4. Questions to evaluate</legend><p><label><input type="radio" name="which" id="every" checked> All questions</label></p>' +
+      '<p><label><input type="radio" name="which" id="some"> Random sample of</label> <input id="n" type="number" min="1" value="50" style="width:90px" aria-label="Number of questions"> questions <button type="button" id="again">Pick a different sample</button></p></fieldset>' +
+      '<p class="small soft" id="chosen">Every bidder is evaluated on the same questions, in every language.</p></div><div id="found"></div></div>';
+    var seed = 0, reseed = function () { seed = 100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900000; };
+    reseed();
     var box = $('#found'), off, scanned, reading = 0, inputs = ['#src', '#refs', '#dir'].map(function (s) { return $(s); });
     var list = function (title, items, cls) {
       return items.length ? '<h2 class="' + cls + '">' + title + '</h2><ul class="small">' + items.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '';
@@ -476,7 +479,8 @@
     inputs.forEach(function (input) {
       input.onchange = async function () {
         var n = ++reading;
-        if (!$('#src').files.length || !$('#dir').files.length) { box.innerHTML = '<p class="soft">Choose both the source folder and the bidder folder.</p>'; return; }
+        if (!$('#src').files.length || !$('#dir').files.length) { scanned = null; box.innerHTML = '<p class="soft">Choose both the source folder and the bidder folder.</p>'; return; }
+        scanned = null;
         box.innerHTML = '<p class="soft">Reading files…</p>';
         var s = await Importer.scan([...$('#src').files, ...$('#refs').files], [...$('#dir').files]);
         if (!here() || n !== reading) return;
@@ -486,15 +490,31 @@
       };
     });
 
+    // Changing the number or drawing again means a sample is wanted.
+    $('#every').onchange = $('#some').onchange = function () { if (scanned) found(); };
+    $('#n').oninput = function () { $('#some').checked = true; if (scanned) found(); };
+    $('#again').onclick = function () { $('#some').checked = true; reseed(); if (scanned) found(); };
+
     function found() {
-      var r = Importer.build(scanned, off);
+      var r = Importer.build(scanned, off), ids = Importer.shared(r.pairs), n = Number($('#n').value), some = $('#some').checked, keep = null;
+      var note = 'Every bidder is evaluated on the same questions, in every language.', selection = 'all questions';
+      if (some && r.pairs.length) {
+        if (n >= 1 && n <= ids.length && n % 1 === 0) {
+          var picked = Importer.sample(ids, n, seed);
+          keep = new Set(picked);
+          selection = n + ' of ' + ids.length + ', sample ' + seed;
+          note = 'Sample ' + seed + ': ' + n + ' of ' + ids.length + ' questions, the same for every bidder and language. Question ids: ' + picked.join(', ');
+        } else r.errors.push('Enter a whole number of questions from 1 to ' + ids.length + '.');
+      }
+      $('#chosen').textContent = note;
+      var chosen = r.pairs.map(function (p) { return keep ? p.rows.filter(function (x) { return keep.has(x[0]); }) : p.rows; });
       box.innerHTML = '<h2>' + r.vendors.length + ' bidder' + (r.vendors.length === 1 ? '' : 's') + ', ' + r.pairs.length + ' language pair' + (r.pairs.length === 1 ? '' : 's') + '</h2>' +
         (r.folders.length ? '<div class="scroll"><table><tr><th>Bidder</th><th>Use files from</th><th class="n">Files</th></tr>' + r.folders.map(function (d, i) {
           return '<tr><th>' + esc(d.bidder) + '</th><td><label><input type="checkbox" data-f="' + i + '"' + (d.on ? ' checked' : '') + '> ' + esc(d.folder || 'top folder') + '</label></td><td class="n">' + d.files + (d.bad ? ', <span class="error">' + d.bad + ' unreadable</span>' : '') + '</td></tr>';
         }).join('') + '</table></div>' : '') + list('Fix these before importing', r.errors, 'error') + list('Please check', r.warnings, 'warn') +
         (r.ignored.length ? '<details class="small" style="margin:14px 0"><summary>' + r.ignored.length + ' other CSV file(s) not used</summary><ul>' + r.ignored.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></details>' : '') +
         (r.pairs.length ? '<h2>Language pairs</h2><div class="scroll"><table><tr><th>Language pair</th><th class="n">Questions</th><th class="n">Bidders</th><th class="n">Blank</th><th>Status</th></tr>' + r.pairs.map(function (p, i) {
-          return '<tr><th class="cap">' + esc(p.source) + ' → ' + esc(p.target) + '</th><td class="n">' + p.rows.length + '</td><td class="n">' + p.vendors.length + '</td><td class="n">' + p.missing + '</td><td id="s' + i + '">' + (r.errors.length ? '–' : 'Ready') + '</td></tr>';
+          return '<tr><th class="cap">' + esc(p.source) + ' → ' + esc(p.target) + '</th><td class="n">' + chosen[i].length + '</td><td class="n">' + p.vendors.length + '</td><td class="n">' + chosen[i].reduce(function (s, x) { return s + x.slice(2, -1).filter(function (t) { return !t; }).length; }, 0) + '</td><td id="s' + i + '">' + (r.errors.length ? '–' : 'Ready') + '</td></tr>';
         }).join('') + '</table></div><p style="margin-top:14px"><button class="main" id="send"' + (r.errors.length ? ' disabled' : '') + '>Import to Google Sheet</button></p>' : '');
       box.querySelectorAll('[data-f]').forEach(function (c) {
         c.onchange = function () {
@@ -505,14 +525,14 @@
       });
       if (!$('#send')) return;
       $('#send').onclick = async function () {
-        var n = Number($('#n').value) || 0, seed = $('#seed').value, bad = 0;
-        var controls = inputs.concat([$('#send')], [...box.querySelectorAll('[data-f]')]);
+        var bad = 0;
+        var controls = inputs.concat([$('#send'), $('#every'), $('#some'), $('#n'), $('#again')], [...box.querySelectorAll('[data-f]')]);
         controls.forEach(function (x) { x.disabled = true; });
         for (var i = 0; i < r.pairs.length; i++) {
           var p = r.pairs[i];
           $('#s' + i).textContent = 'Importing…';
           try {
-            var out = await call('import', { source: p.source, target: p.target, vendors: p.vendors, rows: Importer.sample(p.rows, n, seed) });
+            var out = await call('import', { source: p.source, target: p.target, vendors: p.vendors, rows: chosen[i], selection: selection });
             if (!here()) return;
             $('#s' + i).textContent = 'Imported, ' + out.questions + ' questions';
           } catch (e) {

@@ -73,8 +73,9 @@ async function until(fn, what) { for (var i = 0; i < 200; i++) { var x = fn(); i
   ok(/source_hindi.csv was not found/.test(r.errors.join()) && /not in source_english.csv, first id 9/.test(r.errors.join()) && /Unicode/.test(r.errors.join()) && r.errors.length === 3 && /1 blank/.test(r.warnings.join()), 'missing source, unknown id, non-Unicode, missing row: ' + r.errors.join(' | '));
   ok(/does not look like a bidder/.test(Importer.build(await Importer.scan(src, [file('One Ltd/round_1/' + T, good)])).errors.join()), 'wrong folder level caught');
   r = Importer.build(await Importer.scan(src, [file(B + 'A/vendor_english_hindi.csv', good)])); ok(r.pairs[0].rows[0][3].startsWith('एक'), 'Hindi source is the reference for English to Hindi');
-  var many = Array.from({ length: 100 }, (_, i) => [String(i)]), s = Importer.sample(many, 10, 'k');
+  var many = Array.from({ length: 100 }, (_, i) => String(i)), s = Importer.sample(many, 10, 'k');
   ok(s.length === 10 && s.join() === Importer.sample(many, 10, 'k').join() && s.join() !== Importer.sample(many, 10, 'z').join(), 'sampling repeatable');
+  ok(Importer.shared([{ rows: [['1'], ['2'], ['3']] }, { rows: [['3'], ['2'], ['9']] }]).join() === '2,3', 'sample drawn from ids in every pair');
   // user interface
   var f = document.getElementById('f'), errs = [];
   f.src = '../index.html?demo'; await new Promise(r => f.onload = r);
@@ -106,8 +107,12 @@ async function until(fn, what) { for (var i = 0; i < 200; i++) { var x = fn(); i
         var put = (id, list) => Object.defineProperty(q(id), 'files', { value: list, configurable: true });
         put('#src', src); put('#refs', [ref]); put('#dir', [file(B + 'F/new/' + T, good), file(B + 'F/old/' + T, good)]); q('#dir').onchange();
         await until(() => q('#send'), 'found'); ok(q('#send').disabled && d.querySelectorAll('[data-f]').length === 2, 'UI import blocked until a run is chosen');
-        d.querySelectorAll('[data-f]')[1].click(); ok(!q('#send').disabled, 'UI import allowed after choosing'); q('#send').click();
-        ok(/Imported, 2/.test((await until(() => /Imported|error/.test(q('#s0').innerHTML) && q('#s0'), 'imported')).textContent), 'UI import works'); }
+        d.querySelectorAll('[data-f]')[1].click(); ok(!q('#send').disabled, 'UI import allowed after choosing'); 
+        q('#n').value = 3; q('#n').oninput(); ok(q('#some').checked && q('#send').disabled, 'UI too large a sample blocked');
+        q('#n').value = 1; q('#n').oninput(); var c1 = q('#chosen').textContent; q('#again').click();
+        ok(/1 of 2 questions/.test(c1) && c1 !== q('#chosen').textContent && !q('#send').disabled, 'UI sample shown and redrawn');
+        q('#send').click();
+        ok(/Imported, 1 /.test((await until(() => /Imported|error/.test(q('#s0').innerHTML) && q('#s0'), 'imported')).textContent), 'UI import works'); }
     }
   }
   ok(!errs.length, 'no script errors ' + errs);

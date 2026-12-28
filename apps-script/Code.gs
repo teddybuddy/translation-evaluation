@@ -12,7 +12,7 @@
  */
 var SESSION_HOURS = 12;
 var USER_HEAD = ['username', 'name', 'role', 'languages', 'new_password', 'password_hash', 'salt', 'active'];
-var PAIR_HEAD = ['pair', 'source', 'target', 'questions', 'vendors', 'missing', 'imported_at'];
+var PAIR_HEAD = ['pair', 'source', 'target', 'questions', 'vendors', 'missing', 'imported_at', 'selection'];
 var BIDDER_HEAD = ['label', 'bidder'];
 var RATING_HEAD = ['timestamp', 'rater', 'qid', 'bidder', 'adequacy', 'fluency', 'comment'];
 
@@ -343,8 +343,11 @@ function load_(user, req) {
 function save_(user, req) {
   var p = pair_(req.pair), qid = String(req.qid);
   if (!covers_(user, p.target)) fail_('This language is not assigned to you.');
-  var row = readRows_(ss_().getSheetByName('T_' + p.pair)).filter(function (r) { return String(r[0]) === qid; })[0];
-  if (!row) fail_('Unknown question.');
+  // Reads the id column and one row only: the tab can hold several megabytes of text.
+  var sh = ss_().getSheetByName('T_' + p.pair), at = -1;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().forEach(function (r, i) { if (String(unguard_(r[0])) === qid) at = i; });
+  if (at < 0) fail_('Unknown question.');
+  var row = sh.getRange(at + 2, 1, 1, sh.getLastColumn()).getValues()[0].map(unguard_);
   var bidders = {}, now = new Date().toISOString(), seen = {};
   labelled_(p).forEach(function (b) { bidders['_' + b.label] = b; });
   var valid = function (n) { return n === 1 || n === 2 || n === 3 || n === 4 || n === 5; };
@@ -457,7 +460,7 @@ function import_(req) {
     appendRows_(ensureSheet_('T_' + id, ['qid', 'source'].concat(vendors, ['reference'])), rows);
     var sh = ensureSheet_('Pairs', PAIR_HEAD);
     readRows_(sh).forEach(function (r, i) { if (String(r[0]) === id) sh.deleteRow(i + 2); });
-    appendRows_(sh, [[id, src, tgt, rows.length, JSON.stringify(vendors), JSON.stringify(missing), new Date().toISOString()]]);
+    appendRows_(sh, [[id, src, tgt, rows.length, JSON.stringify(vendors), JSON.stringify(missing), new Date().toISOString(), String(req.selection || 'all questions')]]);
     return { pair: id, questions: rows.length, vendors: vendors.length, missing: missing };
   });
 }

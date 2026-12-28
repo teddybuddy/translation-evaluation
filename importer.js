@@ -177,9 +177,15 @@ var Importer = (function () {
     return { pairs: pairs, vendors: active, folders: [...folders.values()], errors: errors, warnings: warnings, ignored: s.ignored };
   }
 
-  // Same seed + same ids = same sample, for every bidder and every language.
-  function sample(rows, n, seed) {
-    if (!n || n >= rows.length) return rows;
+  // Ids present in every language pair, so one sample can serve them all.
+  function shared(pairs) {
+    if (!pairs.length) return [];
+    var sets = pairs.map(function (p) { return new Set(p.rows.map(function (r) { return r[0]; })); });
+    return [...sets[0]].filter(function (id) { return sets.every(function (s) { return s.has(id); }); });
+  }
+
+  // Picks n ids. The same ids, n and seed always give the same sample.
+  function sample(ids, n, seed) {
     var rank = function (s) {
       var h = 2166136261;
       for (var i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
@@ -187,10 +193,10 @@ var Importer = (function () {
       h = Math.imul(h ^ h >>> 13, 0xc2b2ae35);
       return (h ^ h >>> 16) >>> 0;
     };
-    var keep = new Set(rows.map(function (r) { return [rank(seed + '|' + r[0]), r[0]]; })
+    var keep = new Set(ids.map(function (id) { return [rank(seed + '|' + id), id]; })
       .sort(function (a, b) { return a[0] - b[0]; }).slice(0, n).map(function (x) { return x[1]; }));
-    return rows.filter(function (r) { return keep.has(r[0]); });
+    return ids.filter(function (id) { return keep.has(id); });
   }
 
-  return { scan: scan, build: build, sample: sample, fromName: fromName };
+  return { scan: scan, build: build, shared: shared, sample: sample, fromName: fromName };
 })();
