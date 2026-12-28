@@ -1,4 +1,4 @@
-// Reads bidder CSV files in the browser and lines them up question by question.
+// Reads source, reference and bidder CSV files in the browser and lines them up by question id.
 var Importer = (function () {
   function decode(buf) {
     var b = new Uint8Array(buf);
@@ -33,95 +33,148 @@ var Importer = (function () {
     return rows.filter(function (r) { return r.some(function (x) { return x.trim(); }); });
   }
 
-  // codefork_english_hindi.csv -> { prefix: codefork, source: english, target: hindi }
+  // Target languages, with other spellings seen in file names.
+  var LANGUAGES = {
+    assamese: '', bengali: 'bangla', gujarati: 'gujrati', hindi: '', kannada: '', konkani: 'kokani', malayalam: '',
+    manipuri: 'manipuri_meitei|meitei|meetei', marathi: '', odia: 'oriya', punjabi: '', tamil: '', telugu: 'telgu', urdu: ''
+  };
+  function language(s) {
+    return Object.keys(LANGUAGES).find(function (k) { return k === s || LANGUAGES[k].split('|').indexOf(s) >= 0; });
+  }
+
+  // source_english.csv, reference_tamil.csv, vendor_english_tamil.csv, Acme_English_Tamil_source_english.csv
   function fromName(name) {
-    var m = /^(?:(.*?)[_\-\s]+)?(english|hindi|eng|hin|en|hi)[_\-\s]+(?:to[_\-\s]+)?(.+)$/i.exec(name.replace(/\.csv$/i, '').trim());
-    if (!m) return null;
-    var full = function (s) {
-      s = s.toLowerCase().replace(/[_\-\s]+/g, ' ').trim();
-      return { en: 'english', eng: 'english', hi: 'hindi', hin: 'hindi' }[s] || s;
-    };
-    return { prefix: m[1] || '', source: full(m[2]), target: full(m[3]) };
+    var n = name.toLowerCase().replace(/\.csv$/, '').trim().replace(/[\s_\-]+/g, '_'), m;
+    if ((m = /^source_(english|hindi)$/.exec(n))) return { kind: 'source', source: m[1] };
+    if ((m = /^reference_(.+)$/.exec(n)) && language(m[1])) return { kind: 'reference', target: language(m[1]) };
+    m = /^(?:.*?_)?(english|hindi)_(?:to_)?(.+?)(?:_source_(english|hindi))?$/.exec(n);
+    if (!m || !language(m[2]) || language(m[2]) === m[1] || (m[3] && m[3] !== m[1])) return null;
+    return { kind: 'bidder', source: m[1], target: language(m[2]) };
   }
 
-  function columns(head, source, target) {
-    var h = head.map(function (x) { return x.toLowerCase().replace(/[^\p{L}\p{N}#]+/gu, ' ').trim(); });
-    var find = function (re, lang) {
-      var i = h.findIndex(function (x) { return re.test(x); });
-      return i >= 0 || !lang ? i : h.findIndex(function (x) { return x.split(' ').join('').indexOf(lang.replace(/ /g, '')) >= 0; });
-    };
-    var c = {
-      id: find(/^(id|qid|#|no|index|(s|sr|sl|serial) ?(no|number)|(q|question|sentence|source|segment) ?(id|no|number))$/),
-      source: find(/^(source|src|input|original|question|sentence)( ?(text|sentence|segment))?$/, source),
-      target: find(/^(target|tgt|output|translation|translated|hypothesis|mt)( ?(text|sentence|output|segment))?$/, target)
-    };
-    if (c.source < 0 || c.target < 0 || c.source === c.target) {
-      throw new Error('needs a header row with "source" and "translation" columns. Found: ' + head.join(', '));
-    }
-    return c;
-  }
-
-  function same(a, b) {
-    var n = function (s) { return s.normalize('NFC').replace(/\s+/g, ' ').trim(); };
-    return n(a) === n(b);
-  }
-
-  // files: File objects from a folder picker. Returns { pairs, errors, warnings }.
-  async function read(files) {
-    var errors = [], warnings = [], parsed = [];
-    var list = files.filter(function (f) { return /\.csv$/i.test(f.name); });
-    if (!list.length) errors.push('No .csv files were found in that folder.');
-    var folderOf = function (f) { return (f.webkitRelativePath || f.path || '').split('/').slice(-2, -1)[0] || ''; };
-    var folders = new Set(list.map(function (f) { return (f.webkitRelativePath || f.path || '').split('/').slice(0, -1).join('/'); }));
-    for (var f of list) {
-      try {
-        var n = fromName(f.name);
-        if (!n) throw new Error('name should look like bidder_english_tamil.csv.');
-        if (n.source === n.target) throw new Error('has the same source and target language.');
-        // One flat folder: the bidder is in the file name. Otherwise it is the folder name.
-        var vendor = (folders.size === 1 && n.prefix) || folderOf(f) || n.prefix;
-        if (!vendor) throw new Error('has no bidder folder or bidder name.');
-        var rows = parse(decode(await f.arrayBuffer())), c = columns(rows[0] || [], n.source, n.target), seen = new Set();
-        var data = rows.slice(1).map(function (r, i) {
-          var id = c.id >= 0 ? (r[c.id] || '').trim() : String(i + 1);
-          if (!id) throw new Error('has no id on data row ' + (i + 1) + '.');
-          if (seen.has(id)) throw new Error('repeats question id ' + id + '.');
-          seen.add(id);
-          return { id: id, source: r[c.source] || '', target: r[c.target] || '' };
-        });
-        if (!data.length) throw new Error('has no data rows.');
-        parsed.push({ vendor: vendor, source: n.source, target: n.target, data: data });
-      } catch (e) {
-        errors.push((f.webkitRelativePath || f.path || f.name) + ' ' + e.message);
-      }
-    }
-    var vendorsAll = [...new Set(parsed.map(function (p) { return p.vendor; }))].sort();
-    var groups = new Map();
-    parsed.forEach(function (p) {
-      var k = p.source + '_' + p.target;
-      if (!groups.has(k)) groups.set(k, []);
-      groups.get(k).push(p);
-    });
-    var pairs = [...groups].sort(function (a, b) { return a[0] < b[0] ? -1 : 1; }).map(function (g) {
-      var k = g[0], items = g[1].sort(function (a, b) { return a.vendor < b.vendor ? -1 : 1; });
-      var vendors = items.map(function (p) { return p.vendor; }), rows = new Map(), missing = 0;
-      if (new Set(vendors).size !== vendors.length) errors.push(k + ': a bidder has more than one file for this pair.');
-      items.forEach(function (p, i) {
-        var differs = [];
-        p.data.forEach(function (d) {
-          var r = rows.get(d.id);
-          if (!r) rows.set(d.id, r = [d.id, d.source].concat(vendors.map(function () { return ''; })));
-          else if (!same(r[1], d.source)) differs.push(d.id);
-          r[i + 2] = d.target;
-        });
-        if (differs.length) errors.push(k + ': ' + p.vendor + ' has different source text from ' + vendors[0] + ' for ' + differs.length + ' question(s), first id ' + differs[0] + '. Rows may be out of order.');
+  // One question with its options. Returns { id: { question, options, text } } as a Map.
+  function questions(text) {
+    var rows = parse(text), head = (rows[0] || []).map(function (x) { return x.toLowerCase().replace(/[\s_\-]+/g, '_').trim(); });
+    var id = head.indexOf('id'), q = head.indexOf('question');
+    var opts = head.map(function (h, i) { return [h, i]; }).filter(function (x) { return /^option_[a-z]$/.test(x[0]); }).sort();
+    if (id < 0 || q < 0) throw new Error('is not a question file. It needs the columns id, question, option_a to option_d, but starts with: ' + text.slice(0, 80));
+    var out = new Map();
+    rows.slice(1).forEach(function (r, i) {
+      var k = (r[id] || '').trim();
+      if (!k) throw new Error('has no id on data row ' + (i + 1) + '.');
+      if (out.has(k)) throw new Error('repeats question id ' + k + '.');
+      var question = (r[q] || '').trim(), options = opts.map(function (o) { return (r[o[1]] || '').trim(); });
+      var any = question || options.some(String);
+      out.set(k, {
+        question: question, options: options,
+        text: !any ? '' : question + (options.some(String) ? '\n\n' + options.map(function (o, j) { return '(' + opts[j][0].slice(-1).toUpperCase() + ') ' + o; }).join('\n') : '')
       });
-      rows.forEach(function (r) { r.slice(2).forEach(function (t) { if (!t.trim()) missing++; }); });
-      if (missing) warnings.push(k + ': ' + missing + ' blank or missing translation(s).');
-      vendorsAll.forEach(function (v) { if (vendors.indexOf(v) < 0) warnings.push(k + ': no file from ' + v + '.'); });
-      return { pair: k, source: items[0].source, target: items[0].target, vendors: vendors, rows: [...rows.values()], missing: missing };
     });
-    return { pairs: pairs, vendors: vendorsAll, errors: errors, warnings: warnings };
+    if (!out.size) throw new Error('has no questions.');
+    return out;
+  }
+
+  function pathOf(f) { return f.webkitRelativePath || f.path || f.name; }
+
+  // Reads the files once. texts: source and reference files. bids: everything in the bidder folder.
+  async function scan(texts, bids) {
+    var s = { source: {}, reference: {}, files: [], ignored: [], errors: [] };
+    var csv = function (f) { return /\.csv$/i.test(f.name); };
+    for (var f of texts.filter(csv)) {
+      var n = fromName(f.name);
+      if (!n || n.kind === 'bidder') { s.ignored.push(pathOf(f)); continue; }
+      var key = n.source || n.target;
+      if (s[n.kind][key]) { s.errors.push('There is more than one ' + n.kind + ' file for ' + key + '.'); continue; }
+      try { s[n.kind][key] = questions(decode(await f.arrayBuffer())); } catch (e) { s.errors.push(pathOf(f) + ' ' + e.message); }
+    }
+    for (f of bids.filter(csv)) {
+      n = fromName(f.name);
+      if (!n || n.kind !== 'bidder') { s.ignored.push(pathOf(f)); continue; }
+      // chosen folder / bidder / any folders / file
+      var parts = pathOf(f).split('/').slice(0, -1);
+      var item = { path: pathOf(f), bidder: parts[1] || parts[0] || '', folder: parts.slice(2).join('/'), source: n.source, target: n.target };
+      try { item.data = questions(decode(await f.arrayBuffer())); } catch (e) { item.error = e.message; }
+      s.files.push(item);
+    }
+    return s;
+  }
+
+  function folderKey(x) { return x.bidder + '\n' + x.folder; }
+
+  // Lines everything up by question id. off: Set of folderKey values the administrator has unticked.
+  function build(s, off) {
+    var errors = s.errors.slice(), warnings = [], folders = new Map(), used = new Map(), clash = new Map(), bidders = new Set();
+    s.files.forEach(function (x) {
+      var k = folderKey(x), d = folders.get(k);
+      if (!d) folders.set(k, d = { key: k, bidder: x.bidder, folder: x.folder, files: 0, bad: 0, on: !off || !off.has(k) });
+      d.files++;
+      if (x.error) d.bad++;
+      bidders.add(x.bidder);
+      if (!d.on) return;
+      if (x.error) (d.errors || (d.errors = [])).push(x.path + ' ' + x.error);
+      var u = JSON.stringify([x.source, x.target, x.bidder]);
+      if (!used.has(u)) used.set(u, []);
+      used.get(u).push(x);
+    });
+    folders.forEach(function (d) {
+      if (d.errors) errors.push((d.errors.length > 1 ? d.bidder + ', ' + (d.folder || 'top folder') + ': ' + d.errors.length + ' files cannot be read. The first is ' : '') + d.errors[0]);
+    });
+    bidders = [...bidders].sort();
+    if (!s.files.length) errors.push('No bidder files were found. Names should look like vendor_english_tamil.csv.');
+    bidders.forEach(function (b) {
+      if (!b || /^(rounds?|runs?|vendors?)([\s_\-\d]|$)/i.test(b)) errors.push('"' + b + '" does not look like a bidder name. Choose the folder that holds all the bidder folders.');
+      if (![...folders.values()].some(function (d) { return d.bidder === b && d.on; })) warnings.push(b + ' is left out because none of its folders is ticked.');
+    });
+    used.forEach(function (list) {
+      if (list.length < 2) return;
+      var where = [...new Set(list.map(function (x) { return x.folder || 'top folder'; }))];
+      var k = list[0].bidder + (where.length > 1 ? ' has the same language files in more than one folder: ' + where.join(', ') + '. Untick the ones not to use.' : ' has two files for the same language pair in one folder: ' + list.map(function (x) { return x.path.split('/').pop(); }).join(', ') + '. Remove one.');
+      clash.set(k, (clash.get(k) || 0) + 1);
+    });
+    clash.forEach(function (n, k) { errors.push(k + ' (' + n + ' language pair' + (n > 1 ? 's' : '') + ')'); });
+
+    var active = bidders.filter(function (b) { return [...folders.values()].some(function (d) { return d.bidder === b && d.on; }); });
+    var names = [...new Set([...used.values()].map(function (l) { return l[0].source + '_' + l[0].target; }))].sort();
+    var noSource = new Set(), strays = new Map(), pairs = [];
+    names.forEach(function (name) {
+      var source = name.split('_')[0], target = name.split('_')[1], src = s.source[source];
+      if (!src) { noSource.add(source); return; }
+      // The Hindi source is the Hindi version of the same questions, so it is the reference for English to Hindi.
+      var ref = s.reference[target] || (target === 'hindi' ? s.source.hindi : null), vendors = [], data = [], blank = 0, part = 0;
+      active.forEach(function (b) {
+        var x = (used.get(JSON.stringify([source, target, b])) || [])[0];
+        if (!x) { warnings.push(name + ': no file from ' + b + '.'); return; }
+        if (!x.data) return;
+        vendors.push(b);
+        data.push(x.data);
+        var extra = [...x.data.keys()].filter(function (id) { return !src.has(id); });
+        if (extra.length) {
+          var k = b + ' has ' + extra.length + ' question id(s) that are not in source_' + source + '.csv, first id ' + extra[0] + '. Check that this is the right source file';
+          strays.set(k, (strays.get(k) || []).concat(target));
+        }
+      });
+      if (!vendors.length) return;
+      var rows = [...src].map(function (e) {
+        return [e[0], e[1].text].concat(data.map(function (d) {
+          var t = d.get(e[0]);
+          if (!t || !t.text) { blank++; return ''; }
+          if ((e[1].question && !t.question) || e[1].options.some(function (o, i) { return o && !t.options[i]; })) part++;
+          return t.text;
+        }), [ref && ref.has(e[0]) ? ref.get(e[0]).text : '']);
+      });
+      if (blank) warnings.push(name + ': ' + blank + ' blank or missing translation(s).');
+      if (part) warnings.push(name + ': ' + part + ' translation(s) with the question or an option missing.');
+      if (!ref) warnings.push(name + ': no reference translation.');
+      else if (rows.some(function (r) { return !r[r.length - 1]; })) warnings.push(name + ': some questions have no reference translation.');
+      pairs.push({ pair: name, source: source, target: target, vendors: vendors, rows: rows, missing: blank });
+    });
+    strays.forEach(function (targets, k) { errors.push(k + ' (' + targets.join(', ') + ').'); });
+    noSource.forEach(function (l) { errors.push('source_' + l + '.csv was not found.'); });
+    if (s.source.english && s.source.hindi) {
+      var odd = [...s.source.english.keys()].filter(function (id) { return !s.source.hindi.has(id); }).length + [...s.source.hindi.keys()].filter(function (id) { return !s.source.english.has(id); }).length;
+      if (odd) warnings.push(odd + ' question id(s) are in only one of the English and Hindi source files.');
+    }
+    return { pairs: pairs, vendors: active, folders: [...folders.values()], errors: errors, warnings: warnings, ignored: s.ignored };
   }
 
   // Same seed + same ids = same sample, for every bidder and every language.
@@ -139,5 +192,5 @@ var Importer = (function () {
     return rows.filter(function (r) { return keep.has(r[0]); });
   }
 
-  return { read: read, sample: sample, parse: parse, fromName: fromName };
+  return { scan: scan, build: build, sample: sample, fromName: fromName };
 })();

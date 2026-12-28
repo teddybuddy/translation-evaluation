@@ -80,17 +80,19 @@ var Demo = (function () {
       ['admin', 'Demo administrator', 'admin', '*', 'demo', '', '', 'yes'],
       ['expert1', 'Demo expert 1', 'evaluator', 'assamese, hindi, urdu', 'demo', '', '', 'yes'],
       ['expert2', 'Demo expert 2', 'evaluator', '*', 'demo', '', '', 'yes']);
-    var files = [];
-    for (var v of ['alphatrans', 'betalingo', 'gammatext']) {
-      for (var p of ['english_assamese', 'hindi_assamese', 'english_hindi', 'english_urdu']) {
-        var path = 'sample-data/' + v + '/' + v + '_' + p + '.csv', blob = await (await get(path)).blob();
-        var file = new File([blob], v + '_' + p + '.csv');
-        file.path = path;
-        files.push(file);
-      }
-    }
+    var fetchFile = async function (path) {
+      var file = new File([await (await get('sample-data/' + path)).blob()], path.split('/').pop());
+      file.path = path;
+      return file;
+    };
+    var bids = [];
+    ['alphatrans', 'betalingo', 'gammatext'].forEach(function (v) {
+      ['english_assamese', 'hindi_assamese', 'english_hindi', 'english_urdu'].forEach(function (p) { bids.push('vendor_outputs/' + v + '/vendor_' + p + '.csv'); });
+    });
+    var texts = ['source/source_english.csv', 'source/source_hindi.csv', 'reference/reference_assamese.csv', 'reference/reference_urdu.csv'];
+    var found = await Importer.scan(await Promise.all(texts.map(fetchFile)), await Promise.all(bids.map(fetchFile)));
     var admin = api.handle({ action: 'login', username: 'admin', password: 'demo' }).token;
-    for (var pair of (await Importer.read(files)).pairs) {
+    for (var pair of Importer.build(found).pairs) {
       api.handle({ action: 'import', token: admin, source: pair.source, target: pair.target, vendors: pair.vendors, rows: pair.rows });
     }
     // One expert has already finished, so the dashboard has something to show.

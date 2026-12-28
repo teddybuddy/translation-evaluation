@@ -25,7 +25,7 @@ async function until(fn, what) { for (var i = 0; i < 200; i++) { var x = fn(); i
   for (var i = 0; i < 10; i++) try { H({ action: 'login', username: 'mira', password: 'no' }); } catch (e) {}
   throws(() => H({ action: 'login', username: 'mira', password: 'm' }), /Too many/, 'login lockout');
   var V = Array.from({ length: 11 }, (_, i) => 'v' + i);
-  var rows = ['q1', 'q2'].map(q => [q, 'src ' + q].concat(V.map((v, i) => q === 'q2' && i === 3 ? '' : '=' + v + q + ' தமிழ்')));
+  var rows = ['q1', 'q2'].map(q => [q, 'src ' + q].concat(V.map((v, i) => q === 'q2' && i === 3 ? '' : '=' + v + q + ' தமிழ்'), ['ref ' + q]));
   H({ action: 'import', token: A, source: 'English', target: 'Tamil', vendors: V, rows: rows });
   H({ action: 'import', token: A, source: 'hindi', target: 'tamil', vendors: V, rows: rows });
   H({ action: 'import', token: A, source: 'english', target: 'urdu', vendors: V, rows: rows });
@@ -35,11 +35,12 @@ async function until(fn, what) { for (var i = 0; i < 200; i++) { var x = fn(); i
   var L = H({ action: 'load', token: R, pair: 'english_tamil' });
   ok(L.questions[0].items.length === 11 && L.questions[1].items.length === 10, 'blank translation not shown');
   ok(!/"v\d+"/.test(JSON.stringify(L)) && L.questions[0].items[0].text[0] === '=', 'bidder names hidden, text intact');
+  ok(L.questions[0].reference === 'ref q1' && H({ action: 'detail', token: A, pair: 'english_tamil' }).questions[1].reference === 'ref q2', 'reference stored and returned');
   var who = (tok, pair) => H({ action: 'load', token: tok, pair: pair }).questions.map(q => q.items.map(x => x.slot + /v\d+/.exec(x.text)[0]));
   var W = who(R, 'english_tamil');
   ok(W[0].map(x => x[0]).join('') === 'ABCDEFGHIJK' && W[1].every(x => W[0].includes(x)) && W[0].join() === who(M, 'hindi_tamil')[0].join(), 'one fixed letter per bidder for all questions, sources and experts');
   ok(W[0].map(x => x.slice(1)).join() !== V.slice().sort().join(), 'letters do not follow the alphabet');
-  H({ action: 'import', token: A, source: 'english', target: 'odia', vendors: ['aaa', 'v0'], rows: [['1', 's', 'x', 'y']] });
+  H({ action: 'import', token: A, source: 'english', target: 'odia', vendors: ['aaa', 'v0'], rows: [['1', 's', 'x', 'y', '']] });
   ok(api.sheets.Bidders.d.length === 13 && api.sheets.Bidders.d[12].join() === 'L,aaa' && who(R, 'english_tamil')[0].join() === W[0].join(), 'later bidder gets the next letter, others keep theirs');
   var rateAll = (tok, pair, fn) => H({ action: 'load', token: tok, pair: pair }).questions.forEach(q => H({ action: 'save', token: tok, pair: pair, qid: q.qid, ratings: q.items.map(t => Object.assign({ slot: t.slot }, fn(+/=v(\d+)q/.exec(t.text)[1], q.qid))) }));
   rateAll(R, 'english_tamil', v => v === 0 ? { a: 5, f: 5 } : v === 1 ? { a: 4, f: 5, comment: '=1+1 அ' } : { a: 3, f: 4 });
@@ -55,13 +56,23 @@ async function until(fn, what) { for (var i = 0; i < 200; i++) { var x = fn(); i
   throws(() => H({ action: 'import', token: A, source: 'english', target: 'tamil', vendors: V, rows: rows }), /locked/, 'import locked after ratings');
   api.writeScores(); ok(api.sheets.Scores.d.length === 25 && api.sheets.Scores.d.some(r => r[0] === 'v0' && r[1] === 'tamil' && r[2] === 4.375 && r[3] === 10), 'Scores tab');
   // importer
-  var u16 = new Uint8Array([255, 254].concat([...'id\ttarget\tsource\n1\tक\ts1\n'].flatMap(c => [c.charCodeAt(0) & 255, c.charCodeAt(0) >> 8])));
-  var r = await Importer.read([file('x/b1/b1_english_hindi.csv', '\ufeffS. No.,English,Hindi\r\n1,"s1","""ए"", बी\nसी"\r\n2,s2,\r\n'), file('x/b2/b2_en_to_hi.csv', '', u16)]);
-  ok(!r.errors.length && r.pairs.length === 1 && r.pairs[0].rows[0][2] === '"ए", बी\nसी' && r.pairs[0].rows[0][3] === 'क' && r.pairs[0].missing === 2, 'UTF-8, UTF-16, quotes, blanks: ' + r.errors);
-  r = await Importer.read([file('x/b1/b1_english_hindi.csv', 'id,source,translation\n1,a,क\n2,b,ख'), file('x/b2/b2_english_hindi.csv', 'id,source,translation\n1,b,क\n2,a,ख'), file('x/b2/b2_hindi_tamil.csv', '', new Uint8Array([105, 100, 200, 10])), file('x/b2/junk.csv', 'a')]);
-  ok(r.errors.length === 3, 'misaligned, non-Unicode and misnamed files reported: ' + r.errors.join(' | '));
-  r = await Importer.read([file('x/codefork_english_hindi.csv', 'source,translation\na,क'), file('x/other_english_hindi.csv', 'source,translation\na,ख')]);
-  ok(r.vendors.join() === 'codefork,other' && r.pairs[0].vendors.length === 2, 'flat folder uses bidder name in file');
+  var head = 'id,question,option_a,option_b,option_c,option_d\n', B = 'pick/', names = n => { var x = Importer.fromName(n); return x ? [x.kind, x.source, x.target].filter(Boolean).join(' ') : null; };
+  [['source_english.csv', 'source english'], ['reference_manipuri_meitei.csv', 'reference manipuri'], ['vendor_english_assamese.csv', 'bidder english assamese'], ['Acme_English_Odia_source_english.csv', 'bidder english odia'], ['Acme_hindi_kokani.csv', 'bidder hindi konkani'],
+   ['x_hindi_oriya.csv', 'bidder hindi odia'], ['vendor_english_hindi (1).csv', null], ['english_from_hindi.csv', null], ['Acme_English_Hindi_source_english_with_glossary.csv', null], ['quality_report.csv', null], ['vendor_hindi_hindi.csv', null]].forEach(t => ok(names(t[0]) === t[1], 'file name ' + t[0] + ' = ' + names(t[0])));
+  var src = [file('s/source_english.csv', '\ufeff' + head + '1,"One, ""x""",a,b,c,d\r\n2,"Two\nlines",1,2,3,4\r\n'), file('s/source_hindi.csv', head + '1,एक,a,b,c,d\n2,दो,1,2,3,4\n')], ref = file('r/reference_tamil.csv', head + '1,ஒன்று,a,b,c,d\n2,இரண்டு,1,2,3,4\n');
+  var u16 = new Uint8Array([255, 254].concat([...(head + '2,இரு,1,2,3,4\n1,ஒரு,,b,c,d\n')].flatMap(c => [c.charCodeAt(0) & 255, c.charCodeAt(0) >> 8])));
+  var good = head + '1,அ,a,b,c,d\n2,ஆ,1,2,3,4\n', T = 'vendor_english_tamil.csv';
+  var S = await Importer.scan(src.concat(ref), [file(B + 'One Ltd/run_1/vendor/' + T, good), file(B + 'Two/' + T, '', u16), file(B + 'Two/summary.csv', 'a,b')]), r = Importer.build(S), p = r.pairs[0];
+  ok(!r.errors.length && r.vendors.join() === 'One Ltd,Two' && r.ignored.length === 1, 'bidder is the top folder, reports ignored: ' + r.errors);
+  ok(p.rows[1][0] === '2' && p.rows[1][1] === 'Two\nlines\n\n(A) 1\n(B) 2\n(C) 3\n(D) 4' && p.rows[0][3].startsWith('ஒரு') && p.rows[1][3].startsWith('இரு') && p.rows[0][4].startsWith('ஒன்று'), 'source, bidders and reference joined on id, any row order, UTF-16');
+  ok(r.warnings.some(x => /option missing/.test(x)), 'missing option reported');
+  S = await Importer.scan(src, [file(B + 'F/new/' + T, good), file(B + 'F/old/' + T, '{"error":{"code":"PAIR_NOT_FOUND"}}')]); r = Importer.build(S);
+  ok(r.errors.length === 2 && /not a question file/.test(r.errors.join()) && /more than one folder/.test(r.errors.join()), 'two runs and an error file block import: ' + r.errors.join(' | '));
+  r = Importer.build(S, new Set(['F\nold'])); ok(!r.errors.length && r.pairs[0].vendors.join() === 'F' && /no reference/.test(r.warnings.join()), 'unticking a folder fixes it');
+  r = Importer.build(await Importer.scan(src.slice(0, 1), [file(B + 'A/vendor_hindi_tamil.csv', good), file(B + 'B/' + T, good + '9,x,a,b,c,d\n'), file(B + 'C/' + T, '', new Uint8Array([105, 100, 200, 10])), file(B + 'D/' + T, head + '1,அ,a,b,c,d\n')]));
+  ok(/source_hindi.csv was not found/.test(r.errors.join()) && /not in source_english.csv, first id 9/.test(r.errors.join()) && /Unicode/.test(r.errors.join()) && r.errors.length === 3 && /1 blank/.test(r.warnings.join()), 'missing source, unknown id, non-Unicode, missing row: ' + r.errors.join(' | '));
+  ok(/does not look like a bidder/.test(Importer.build(await Importer.scan(src, [file('One Ltd/round_1/' + T, good)])).errors.join()), 'wrong folder level caught');
+  r = Importer.build(await Importer.scan(src, [file(B + 'A/vendor_english_hindi.csv', good)])); ok(r.pairs[0].rows[0][3].startsWith('एक'), 'Hindi source is the reference for English to Hindi');
   var many = Array.from({ length: 100 }, (_, i) => [String(i)]), s = Importer.sample(many, 10, 'k');
   ok(s.length === 10 && s.join() === Importer.sample(many, 10, 'k').join() && s.join() !== Importer.sample(many, 10, 'z').join(), 'sampling repeatable');
   // user interface
@@ -72,12 +83,14 @@ async function until(fn, what) { for (var i = 0; i < 200; i++) { var x = fn(); i
   await login('expert1'); (await until(() => q('[data-lang=assamese]'), 'pairs')).click();
   await until(() => q('.item'), 'items'); ok(!/alphatrans|betalingo/.test(d.body.innerHTML), 'UI hides bidder names');
   ok([...d.querySelectorAll('.item h3')].map(x => x.textContent).join() === 'Bidder A,Bidder B,Bidder C,Bidder A,Bidder B,Bidder C' && /^0 of 18/.test(q('#count').textContent), 'UI bidder labels and progress count');
-  ok([...d.querySelectorAll('.source .text')].map(x => x.textContent.slice(0, 5)).join() === 'The t,रेलगा' && [...d.querySelectorAll('main h2')].map(x => x.textContent).join() === 'assamese translated from english,assamese translated from hindi' && d.querySelectorAll('.item').length === 6, 'UI shows both sources, then translations from each');
+  ok([...d.querySelectorAll('.sources .text')].map(x => x.textContent.slice(0, 5)).join() === 'The t,रेलगा' && [...d.querySelectorAll('main h2')].map(x => x.textContent).join() === 'assamese translated from english,assamese translated from hindi' && d.querySelectorAll('.item').length === 6, 'UI shows both sources, then translations from each');
+  ok(q('#ref') && !q('#ref').open && /\(D\) 8:00/.test(q('.item .text').textContent), 'UI has closed reference and options'); q('#ref').open = true; await new Promise(r => setTimeout(r, 100));
   ok(d.querySelectorAll('[data-lang]').length === 0 && d.querySelector('#jump').options.length === 3, 'UI joins sources on question id');
   for (var n = 1; n <= 3; n++) {
     await until(() => q('#jump') && q('#jump').value == n - 1, 'question ' + n);
+    if (n === 2) ok(q('#ref').open, 'UI reference stays open');
     d.querySelectorAll('input[value="5"]').forEach(x => x.click());
-    if (location.hash === '#eval') break;
+    if (location.hash === '#eval') { await new Promise(r => setTimeout(r, 50)); break; }
     q('#next').click();
   }
   if (location.hash !== '#eval') {
@@ -89,7 +102,12 @@ async function until(fn, what) { for (var i = 0; i < 200; i++) { var x = fn(); i
       ok(/^75%/.test(q('.tile b').textContent) && /Demo expert 1Assamese100%0Finished/i.test(q('main').textContent) && /Demo expert 1Hindi0%9Not started/i.test(q('main').textContent), 'UI progress page ' + q('.tile').textContent);
       if (location.hash === '#prog') return;
       q('[data-go=questions]').click(); (await until(() => q('[data-q]'), 'questions')).click(); ok(/Adequacy \d/.test(q('[data-d="0"]').textContent), 'UI question-wise detail');
-      if (location.hash !== '#ques') { q('[data-go=import]').click(); ok(await until(() => q('#dir'), 'import'), 'UI import page'); }
+      if (location.hash !== '#ques') { q('[data-go=import]').click(); await until(() => q('#dir'), 'import');
+        var put = (id, list) => Object.defineProperty(q(id), 'files', { value: list, configurable: true });
+        put('#src', src); put('#refs', [ref]); put('#dir', [file(B + 'F/new/' + T, good), file(B + 'F/old/' + T, good)]); q('#dir').onchange();
+        await until(() => q('#send'), 'found'); ok(q('#send').disabled && d.querySelectorAll('[data-f]').length === 2, 'UI import blocked until a run is chosen');
+        d.querySelectorAll('[data-f]')[1].click(); ok(!q('#send').disabled, 'UI import allowed after choosing'); q('#send').click();
+        ok(/Imported, 2/.test((await until(() => /Imported|error/.test(q('#s0').innerHTML) && q('#s0'), 'imported')).textContent), 'UI import works'); }
     }
   }
   ok(!errs.length, 'no script errors ' + errs);

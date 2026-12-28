@@ -37,19 +37,26 @@ Add one row per expert in the **Users** tab:
 
 ### 4. Import translations
 
-Log in as `admin`, open **Import** and choose the folder that holds the bidder folders:
+Log in as `admin`, open **Import** and choose three folders:
 
 ```
-bids/
-  codefork/
-    codefork_english_hindi.csv
-    codefork_english_tamil.csv
-    codefork_hindi_tamil.csv
+source/          source_english.csv, source_hindi.csv
+reference/       reference_assamese.csv, reference_tamil.csv, ...   (optional; may be in source/)
+vendor_outputs/
+  acme_technologies/
+    vendor_english_assamese.csv
+    vendor_hindi_assamese.csv
 ```
 
-Each CSV needs a header row with `id`, `source` and `translation`. UTF-8 and UTF-16 are accepted. Without an `id` column, rows are matched by position. Files whose source text does not line up are reported and block the import.
+- Every file has the columns `id`, `question`, `option_a` to `option_d`, in UTF-8 or UTF-16.
+- The bidder's name is the folder directly inside the bidder folder. Its files may be in deeper folders.
+- File names need a source and a target language, such as `vendor_english_tamil.csv` or `Acme_English_Tamil_source_english.csv`. Common spellings such as `oriya` and `gujrati` are accepted. Other CSV files are listed as not used.
+- If a bidder has the same language file in two folders, such as two runs, the import stops until you untick one.
+- Rows are matched by `id` only. Bidder files do not repeat the source text, so the import cannot detect a translation placed against the wrong id.
 
-Use the same `id` for a question in the English and Hindi files. An expert sees both sources together, then the translations from English, then those from Hindi. The import cannot check that an English and a Hindi sentence with the same id mean the same thing.
+A question and its options are rated together as one translation. An expert sees the English and Hindi sources, a reference translation they can open, then the translations from English and those from Hindi. For English to Hindi, the Hindi source is the reference unless there is a `reference_hindi.csv`.
+
+Import all bidders together. Importing a language pair again replaces its earlier translations.
 
 To rate a sample, enter the number of questions and a seed. Every bidder and source language gets the same question ids. Once a pair has ratings, its translations are locked.
 

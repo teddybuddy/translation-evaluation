@@ -6,7 +6,7 @@
  *   Users                username | name | role | languages | new_password | password_hash | salt | active
  *   Pairs                one row per imported language pair
  *   Bidders              the letter experts see for each bidder. Keep this private.
- *   T_<source>_<target>  translations: qid | source | one column per bidder
+ *   T_<source>_<target>  translations: qid | source | one column per bidder | reference
  *   R_<source>_<target>  ratings log (append only; the latest row per rater + question + bidder counts)
  *   Scores               written on demand from the "Evaluation" menu
  */
@@ -335,7 +335,7 @@ function load_(user, req) {
         var m = mine[JSON.stringify([qid, b.vendor])];
         items.push({ slot: b.label, text: text, a: m ? m.a : 0, f: m ? m.f : 0, comment: m ? m.comment : '' });
       });
-      return { qid: qid, source: String(r[1]), items: items };
+      return { qid: qid, source: String(r[1]), reference: String(r[p.vendors.length + 2] || ''), items: items };
     })
   };
 }
@@ -426,7 +426,7 @@ function detail_(req) {
     labels: p.vendors.map(function (v) { return names[v]; }),
     questions: readRows_(ss_().getSheetByName('T_' + p.pair)).map(function (r) {
       return {
-        qid: String(r[0]), source: String(r[1]),
+        qid: String(r[0]), source: String(r[1]), reference: String(r[p.vendors.length + 2] || ''),
         cells: p.vendors.map(function (v, i) {
           return { text: String(r[2 + i]), ratings: by[JSON.stringify([String(r[0]), v])] || [] };
         })
@@ -441,7 +441,7 @@ function import_(req) {
   if (!src || !tgt || !vendors || !vendors.length || !rows || !rows.length) fail_('Nothing to import.');
   var ids = {}, missing = {};
   rows.forEach(function (r) {
-    if (r.length !== vendors.length + 2) fail_('Malformed row in ' + id + '.');
+    if (r.length !== vendors.length + 3) fail_('Malformed row in ' + id + '.');
     if (ids['q' + r[0]]) fail_('Duplicate question id ' + r[0] + ' in ' + id + '.');
     ids['q' + r[0]] = true;
     vendors.forEach(function (v, i) { if (!String(r[i + 2]).trim()) missing[v] = (missing[v] || 0) + 1; });
@@ -454,7 +454,7 @@ function import_(req) {
     addLabels_(vendors);
     var old = ss_().getSheetByName('T_' + id);
     if (old) ss_().deleteSheet(old);
-    appendRows_(ensureSheet_('T_' + id, ['qid', 'source'].concat(vendors)), rows);
+    appendRows_(ensureSheet_('T_' + id, ['qid', 'source'].concat(vendors, ['reference'])), rows);
     var sh = ensureSheet_('Pairs', PAIR_HEAD);
     readRows_(sh).forEach(function (r, i) { if (String(r[0]) === id) sh.deleteRow(i + 2); });
     appendRows_(sh, [[id, src, tgt, rows.length, JSON.stringify(vendors), JSON.stringify(missing), new Date().toISOString()]]);

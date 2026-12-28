@@ -23,7 +23,7 @@ p { margin: 0 0 12px; } .soft { color: var(--soft); } small, .small { font-size:
 #top nav button[aria-current] { background: #e6effa; color: var(--accent); font-weight: 600; }
 .demo { background: #fff3d6; padding: 6px 20px; text-align: center; font-size: .9rem; }
 main { max-width: 1400px; margin: auto; padding: 24px 20px 60px; }
-.narrow { max-width: 920px; margin: auto; }
+.narrow { max-width: 920px; margin: auto; } .wide { max-width: 1180px; }
 .panel { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 18px; margin-bottom: 14px; }
 .login { max-width: 380px; margin: 8vh auto; }
 label.field { display: block; margin-bottom: 14px; font-weight: 600; font-size: .9rem; }
@@ -37,7 +37,9 @@ input, textarea, select { border: 1px solid #aeb8c4; border-radius: 6px; padding
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-top: 14px; }
 .tile { margin: 0; } .tile b { display: block; font-size: 1.8rem; line-height: 1.2; }
 .source { position: sticky; top: 0; z-index: 2; border-left: 4px solid var(--accent); box-shadow: 0 2px 8px #17202b14; max-height: 40vh; overflow: auto; }
-.source .text + .small { margin-top: 10px; }
+.sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px 28px; }
+.source .text { font-size: 1.05rem; line-height: 1.6; } #ref { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; } summary { cursor: pointer; }
+.clip { max-height: 4.6em; overflow: hidden; }
 .text { font-size: 1.2rem; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .item h3 { margin: 0; font-size: .85rem; color: var(--soft); }
 .rates { display: flex; flex-wrap: wrap; gap: 14px 32px; margin: 12px 0; }

@@ -160,8 +160,9 @@
       var byId = new Map();
       loaded.forEach(function (d) {
         d.questions.forEach(function (q) {
-          if (!byId.has(q.qid)) byId.set(q.qid, { qid: q.qid, parts: [], items: [] });
+          if (!byId.has(q.qid)) byId.set(q.qid, { qid: q.qid, reference: '', parts: [], items: [] });
           var all = byId.get(q.qid);
+          all.reference = all.reference || q.reference;
           all.parts.push({ pair: d.pair, language: d.source, text: q.source, items: q.items });
           q.items.forEach(function (t) { t.pair = d.pair; all.items.push(t); });
         });
@@ -191,13 +192,13 @@
   function show(at) {
     var qs = work.questions, q = qs[at], last = at === qs.length - 1;
     work.at = at;
-    app.innerHTML = '<div class="narrow"><div class="row" style="margin-bottom:12px"><h1 class="grow cap">' + esc(work.target) + '</h1>' +
+    app.innerHTML = '<div class="narrow wide"><div class="row" style="margin-bottom:12px"><h1 class="grow cap">' + esc(work.target) + '</h1>' +
       '<label class="small">Question <select id="jump">' + qs.map(function (x, i) {
         return '<option value="' + i + '"' + (i === at ? ' selected' : '') + '>' + (i + 1) + ' of ' + qs.length + (complete(x) ? ' ✓' : '') + '</option>';
       }).join('') + '</select></label></div><div class="row small" style="margin-bottom:12px"><span class="grow" id="bar"></span><span id="count"></span></div>' + scaleTable() +
-      '<div class="panel source">' + q.parts.map(function (p) {
-        return '<div class="small soft cap">' + esc(p.language) + ' source</div><div class="text" dir="auto">' + esc(p.text) + '</div>';
-      }).join('') + '</div>' +
+      '<div class="panel source"><div class="sources">' + q.parts.map(function (p) {
+        return '<div><div class="small soft cap">' + esc(p.language) + ' source</div><div class="text" dir="auto">' + esc(p.text) + '</div></div>';
+      }).join('') + '</div>' + (q.reference ? '<details id="ref"' + (work.ref ? ' open' : '') + '><summary class="small">Reference translation</summary><div class="text" dir="auto">' + esc(q.reference) + '</div></details>' : '') + '</div>' +
       q.parts.map(function (p) {
         return '<h2 class="cap">' + esc(work.target) + ' <span style="text-transform:none">translated from</span> ' + esc(p.language) + '</h2>' + (p.items.length ? '' : '<p class="soft">No translations for this question.</p>') + p.items.map(function (t) {
           var i = q.items.indexOf(t), name = 'Bidder ' + esc(t.slot);
@@ -216,6 +217,8 @@
       $('#count').textContent = done + ' of ' + total + ' translations rated';
     }
     left();
+    // Stays open or closed from one question to the next.
+    if ($('#ref')) $('#ref').ontoggle = function (e) { work.ref = e.target.open; };
     app.querySelectorAll('[data-k]').forEach(function (r) {
       r.onchange = function () {
         var t = q.items[r.dataset.i];
@@ -397,12 +400,14 @@
     function table(d) {
       $('#result').innerHTML = '<div class="scroll heat q"><table><thead><tr><th>Question</th><th>Source</th>' + d.vendors.map(function (v, i) { return '<th>' + esc(v) + '<br><span class="soft" style="font-weight:400">Bidder ' + esc(d.labels[i]) + '</span></th>'; }).join('') + '</tr></thead><tbody>' + d.questions.map(function (q, i) {
         var isOpen = openIds.has(q.qid);
-        return '<tr><th><button data-q="' + i + '" aria-expanded="' + isOpen + '">' + esc(q.qid) + '</button></th><td dir="auto" style="text-align:start">' + esc(q.source) + '</td>' + q.cells.map(function (c) {
+        return '<tr><th><button data-q="' + i + '" aria-expanded="' + isOpen + '">' + esc(q.qid) + '</button></th><td dir="auto" style="text-align:start"><div class="clip">' + esc(q.source) + '</div></td>' + q.cells.map(function (c) {
           if (!c.text.trim()) return '<td class="none">Blank</td>';
           if (!c.ratings.length) return '<td class="none">–<small>not rated</small></td>';
           var sum = c.ratings.reduce(function (s, r) { return s + r.a + r.f; }, 0), mean = sum / (2 * c.ratings.length);
           return '<td class="' + (mean >= 4.5 ? 'm15' : mean >= 4 ? 'm10' : mean >= 3.5 ? 'm5' : 'm0') + '"><b>' + avg(mean) + '</b><small>' + c.ratings.length + ' rating' + (c.ratings.length > 1 ? 's' : '') + '</small></td>';
-        }).join('') + '</tr><tr data-d="' + i + '"' + (isOpen ? '' : ' hidden') + '><th></th><td colspan="' + (d.vendors.length + 1) + '" style="text-align:start">' + q.cells.map(function (c, j) {
+        }).join('') + '</tr><tr data-d="' + i + '"' + (isOpen ? '' : ' hidden') + '><th></th><td colspan="' + (d.vendors.length + 1) + '" style="text-align:start">' + [['Source', q.source], ['Reference translation', q.reference]].map(function (x) {
+          return x[1] ? '<p><b>' + x[0] + '</b><br><bdi class="text" dir="auto">' + esc(x[1]) + '</bdi></p>' : '';
+        }).join('') + q.cells.map(function (c, j) {
           return '<p><b>' + esc(d.vendors[j]) + '</b><br><bdi class="text" dir="auto">' + esc(c.text || '(blank)') + '</bdi>' + c.ratings.map(function (r) {
             return '<br><span class="small">' + esc(r.rater) + ': Adequacy ' + r.a + ', Fluency ' + r.f + (r.comment ? '. <bdi>' + esc(r.comment) + '</bdi>' : '') + '</span>';
           }).join('') + '</p>';
@@ -418,11 +423,11 @@
       });
       $('#csv').disabled = false;
       $('#csv').onclick = function () {
-        var rows = [['source_language', 'target_language', 'question_id', 'source', 'bidder', 'translation', 'rater', 'adequacy', 'fluency', 'comment']];
+        var rows = [['source_language', 'target_language', 'question_id', 'source', 'reference', 'bidder', 'translation', 'rater', 'adequacy', 'fluency', 'comment']];
         d.questions.forEach(function (q) {
           q.cells.forEach(function (c, j) {
             (c.ratings.length ? c.ratings : [{}]).forEach(function (r) {
-              rows.push([d.source, d.target, q.qid, q.source, d.vendors[j], c.text, r.rater, r.a, r.f, r.comment]);
+              rows.push([d.source, d.target, q.qid, q.source, q.reference, d.vendors[j], c.text, r.rater, r.a, r.f, r.comment]);
             });
           });
         });
@@ -457,26 +462,52 @@
   }
 
   async function importView(here) {
-    app.innerHTML = '<div class="narrow"><h1>Import translations</h1><p>Choose the folder that contains all the bidder folders. Each file should be named like <b>codefork_english_tamil.csv</b> and have the columns <b>id</b>, <b>source</b> and <b>translation</b>.</p>' +
-      '<div class="panel"><label class="field">Bidder folder<input type="file" id="dir" webkitdirectory multiple></label>' +
-      '<div class="row"><label class="field">Questions to sample per language pair<input id="n" type="number" min="1" placeholder="All questions"></label><label class="field">Sample seed<input id="seed" value="1"></label></div>' +
-      '<p class="small soft">The same questions are sampled for every bidder. Record the seed so the sample can be repeated.</p></div><div id="found"></div></div>';
-    $('#dir').onchange = async function () {
-      var box = $('#found');
-      box.innerHTML = '<p class="soft">Reading files…</p>';
-      var r = await Importer.read([...$('#dir').files]);
-      if (!here()) return;
-      var list = function (title, items, cls) {
-        return items.length ? '<h2 class="' + cls + '">' + title + '</h2><ul class="small">' + items.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '';
+    var picker = function (id, title, note) { return '<label class="field">' + title + '<input type="file" id="' + id + '" webkitdirectory multiple><span class="small soft" style="font-weight:400">' + note + '</span></label>'; };
+    app.innerHTML = '<div class="narrow"><h1>Import translations</h1><p>Every file needs the columns <b>id</b>, <b>question</b> and <b>option_a</b> to <b>option_d</b>. Rows are matched by <b>id</b>.</p>' +
+      '<div class="panel">' + picker('src', '1. Source folder', 'Contains source_english.csv and source_hindi.csv') +
+      picker('refs', '2. Reference folder (optional)', 'Contains files such as reference_tamil.csv. Skip this if they are in the source folder.') +
+      picker('dir', '3. Bidder folder', 'Contains one folder per bidder, with files such as vendor_english_tamil.csv') +
+      '<div class="row"><label class="field">Questions to sample<input id="n" type="number" min="1" placeholder="All questions"></label><label class="field">Sample seed<input id="seed" value="1"></label></div>' +
+      '<p class="small soft">The same questions are sampled for every bidder and language. Record the seed so the sample can be repeated.</p></div><div id="found"></div></div>';
+    var box = $('#found'), off, scanned, reading = 0, inputs = ['#src', '#refs', '#dir'].map(function (s) { return $(s); });
+    var list = function (title, items, cls) {
+      return items.length ? '<h2 class="' + cls + '">' + title + '</h2><ul class="small">' + items.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '';
+    };
+    inputs.forEach(function (input) {
+      input.onchange = async function () {
+        var n = ++reading;
+        if (!$('#src').files.length || !$('#dir').files.length) { box.innerHTML = '<p class="soft">Choose both the source folder and the bidder folder.</p>'; return; }
+        box.innerHTML = '<p class="soft">Reading files…</p>';
+        var s = await Importer.scan([...$('#src').files, ...$('#refs').files], [...$('#dir').files]);
+        if (!here() || n !== reading) return;
+        scanned = s;
+        off = new Set();
+        found();
       };
-      box.innerHTML = '<h2>' + r.vendors.length + ' bidder' + (r.vendors.length === 1 ? '' : 's') + ', ' + r.pairs.length + ' language pair' + (r.pairs.length === 1 ? '' : 's') + '</h2>' + list('Fix these before importing', r.errors, 'error') + list('Please check', r.warnings, 'warn') +
-        (r.pairs.length ? '<div class="scroll"><table><tr><th>Language pair</th><th class="n">Questions</th><th class="n">Bidders</th><th class="n">Blank</th><th>Status</th></tr>' + r.pairs.map(function (p, i) {
-          return '<tr><th class="cap">' + esc(p.source) + ' → ' + esc(p.target) + '</th><td class="n">' + p.rows.length + '</td><td class="n">' + p.vendors.length + '</td><td class="n">' + p.missing + '</td><td id="s' + i + '">Ready</td></tr>';
+    });
+
+    function found() {
+      var r = Importer.build(scanned, off);
+      box.innerHTML = '<h2>' + r.vendors.length + ' bidder' + (r.vendors.length === 1 ? '' : 's') + ', ' + r.pairs.length + ' language pair' + (r.pairs.length === 1 ? '' : 's') + '</h2>' +
+        (r.folders.length ? '<div class="scroll"><table><tr><th>Bidder</th><th>Use files from</th><th class="n">Files</th></tr>' + r.folders.map(function (d, i) {
+          return '<tr><th>' + esc(d.bidder) + '</th><td><label><input type="checkbox" data-f="' + i + '"' + (d.on ? ' checked' : '') + '> ' + esc(d.folder || 'top folder') + '</label></td><td class="n">' + d.files + (d.bad ? ', <span class="error">' + d.bad + ' unreadable</span>' : '') + '</td></tr>';
+        }).join('') + '</table></div>' : '') + list('Fix these before importing', r.errors, 'error') + list('Please check', r.warnings, 'warn') +
+        (r.ignored.length ? '<details class="small" style="margin:14px 0"><summary>' + r.ignored.length + ' other CSV file(s) not used</summary><ul>' + r.ignored.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></details>' : '') +
+        (r.pairs.length ? '<h2>Language pairs</h2><div class="scroll"><table><tr><th>Language pair</th><th class="n">Questions</th><th class="n">Bidders</th><th class="n">Blank</th><th>Status</th></tr>' + r.pairs.map(function (p, i) {
+          return '<tr><th class="cap">' + esc(p.source) + ' → ' + esc(p.target) + '</th><td class="n">' + p.rows.length + '</td><td class="n">' + p.vendors.length + '</td><td class="n">' + p.missing + '</td><td id="s' + i + '">' + (r.errors.length ? '–' : 'Ready') + '</td></tr>';
         }).join('') + '</table></div><p style="margin-top:14px"><button class="main" id="send"' + (r.errors.length ? ' disabled' : '') + '>Import to Google Sheet</button></p>' : '');
+      box.querySelectorAll('[data-f]').forEach(function (c) {
+        c.onchange = function () {
+          var k = r.folders[c.dataset.f].key;
+          if (c.checked) off.delete(k); else off.add(k);
+          found();
+        };
+      });
       if (!$('#send')) return;
       $('#send').onclick = async function () {
         var n = Number($('#n').value) || 0, seed = $('#seed').value, bad = 0;
-        $('#send').disabled = $('#dir').disabled = true;
+        var controls = inputs.concat([$('#send')], [...box.querySelectorAll('[data-f]')]);
+        controls.forEach(function (x) { x.disabled = true; });
         for (var i = 0; i < r.pairs.length; i++) {
           var p = r.pairs[i];
           $('#s' + i).textContent = 'Importing…';
@@ -490,10 +521,10 @@
             $('#s' + i).innerHTML = '<span class="error">' + esc(e.message) + '</span>';
           }
         }
-        $('#send').disabled = $('#dir').disabled = false;
+        controls.forEach(function (x) { x.disabled = false; });
         toast(bad ? bad + ' language pair(s) were not imported.' : 'All language pairs imported.');
       };
-    };
+    }
   }
 
   /* ---------- start ---------- */
