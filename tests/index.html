@@ -1,0 +1,86 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Tests</title><pre id="log">running</pre>
+<iframe id="f" style="width:1300px;height:900px"></iframe>
+<script src="../importer.js"></script><script src="../demo.js"></script>
+<script>
+var out = [], bad = 0;
+function ok(c, m) { if (!c) bad++; out.push((c ? 'PASS ' : 'FAIL ') + m); }
+function throws(fn, re, m) { try { fn(); ok(false, m + ' (no error)'); } catch (e) { ok(re.test(e.message), m + ': ' + e.message); } }
+function file(path, text, enc) { var f = new File([enc || text], path.split('/').pop()); f.path = path; return f; }
+async function until(fn, what) { for (var i = 0; i < 200; i++) { var x = fn(); if (x) return x; await new Promise(r => setTimeout(r, 25)); } throw new Error('timeout: ' + what); }
+(async function () {
+  var api = Demo.load(await (await fetch('../apps-script/Code.gs')).text()), H = api.handle;
+  // marking boundaries (sum, count)
+  [[45,10,15],[449,100,10],[40,10,10],[399,100,5],[35,10,5],[349,100,0],[5,1,15],[445,100,10],[449999,100000,10]].forEach(t => ok(api.marks(t[0], t[1]) === t[2], 'marks ' + t[0] / t[1] + ' = ' + t[2]));
+  ok(api.marks(0, 0) === null, 'no ratings, no marks');
+  api.setup();
+  var pw = api.sheets.Users.d[1][4];
+  api.sheets.Users.d.push(['Ravi', 'R', 'evaluator', 'Tamil', 'pä"ss', '', '', ''], ['x', 'X', 'evaluator', '*', 'p', '', '', 'no'], ['mira', 'M', 'evaluator', 'tamil', 'm', '', '', 'yes']);
+  var A = H({ action: 'login', username: 'admin', password: pw }).token, R = H({ action: 'login', username: ' RAVI ', password: 'pä"ss' }).token, M = H({ action: 'login', username: 'mira', password: 'm' }).token;
+  ok(api.sheets.Users.d.slice(1).every(r => r[4] === '' && r[5].length === 64), 'passwords hashed and cleared');
+  throws(() => H({ action: 'login', username: 'x', password: 'p' }), /Wrong/, 'inactive user');
+  throws(() => H({ action: 'dashboard', token: R }), /Administrators/, 'evaluator blocked from dashboard');
+  throws(() => H({ action: 'detail', token: R, pair: 'english_tamil' }), /Administrators/, 'evaluator blocked from detail');
+  throws(() => H({ action: 'pairs', token: R.replace('ravi', 'admin') }), /session/, 'forged token');
+  throws(() => H({ action: 'pairs' }), /session/, 'no token');
+  for (var i = 0; i < 10; i++) try { H({ action: 'login', username: 'mira', password: 'no' }); } catch (e) {}
+  throws(() => H({ action: 'login', username: 'mira', password: 'm' }), /Too many/, 'login lockout');
+  var V = Array.from({ length: 11 }, (_, i) => 'v' + i);
+  var rows = ['q1', 'q2'].map(q => [q, 'src ' + q].concat(V.map((v, i) => q === 'q2' && i === 3 ? '' : '=' + v + q + ' தமிழ்')));
+  H({ action: 'import', token: A, source: 'English', target: 'Tamil', vendors: V, rows: rows });
+  H({ action: 'import', token: A, source: 'hindi', target: 'tamil', vendors: V, rows: rows });
+  H({ action: 'import', token: A, source: 'english', target: 'urdu', vendors: V, rows: rows });
+  ok(api.sheets.T_english_tamil.d[1][2].charCodeAt(0) === 0x200B, 'formula-like text stored as text');
+  throws(() => H({ action: 'load', token: R, pair: 'english_urdu' }), /not assigned/, 'unassigned language');
+  ok(H({ action: 'pairs', token: R }).length === 2, 'only assigned pairs listed');
+  var L = H({ action: 'load', token: R, pair: 'english_tamil' });
+  ok(L.questions[0].items.length === 11 && L.questions[1].items.length === 10, 'blank translation not shown');
+  ok(!/"v\d+"/.test(JSON.stringify(L)) && L.questions[0].items[0].text[0] === '=', 'bidder names hidden, text intact');
+  ok(L.questions[0].items.map(x => x.text.slice(1, -8)).join() !== L.questions[1].items.map(x => x.text.slice(1, -8)).join(), 'order differs by question');
+  var rateAll = (tok, pair, fn) => H({ action: 'load', token: tok, pair: pair }).questions.forEach(q => H({ action: 'save', token: tok, pair: pair, qid: q.qid, ratings: q.items.map(t => Object.assign({ slot: t.slot }, fn(+/=v(\d+)q/.exec(t.text)[1], q.qid))) }));
+  rateAll(R, 'english_tamil', v => v === 0 ? { a: 5, f: 5 } : v === 1 ? { a: 4, f: 5, comment: '=1+1 அ' } : { a: 3, f: 4 });
+  var cell = (v, l) => { var d = H({ action: 'dashboard', token: A }); return d.bidders.find(b => b.bidder === v).cells[d.languages.findIndex(x => x.language === l)]; };
+  ok(cell('v0', 'tamil').marks === 15 && cell('v1', 'tamil').average === 4.5 && cell('v1', 'tamil').marks === 15 && cell('v2', 'tamil').marks === 5, 'ratings reach the right bidder');
+  ok(cell('v0', 'tamil').done === 2 && cell('v0', 'tamil').expected === 8 && !cell('v0', 'tamil').complete, 'provisional until all raters and both sources done');
+  ok(cell('v3', 'tamil').missing === 2 && cell('v0', 'urdu').marks === null, 'missing counted, unrated has no marks');
+  rateAll(R, 'english_tamil', v => v === 0 ? { a: 4, f: 4 } : { a: 3, f: 4 });
+  ok(cell('v0', 'tamil').average === 4 && cell('v0', 'tamil').done === 2, 're-rating replaces, not adds');
+  rateAll(R, 'hindi_tamil', () => ({ a: 5, f: 5 })); rateAll(M, 'english_tamil', () => ({ a: 5, f: 4 })); rateAll(M, 'hindi_tamil', () => ({ a: 4, f: 4 }));
+  ok(cell('v0', 'tamil').average === (4 + 5 + 4.5 + 4) / 4 && cell('v0', 'tamil').complete && cell('v3', 'tamil').complete, 'pooled across sources and raters, final');
+  [{ slot: 0, a: 6, f: 1 }, { slot: 0, a: 4.5, f: 1 }, { slot: 0, a: '5', f: 1 }, { slot: 99, a: 5, f: 1 }].forEach(x => throws(() => H({ action: 'save', token: R, pair: 'english_tamil', qid: 'q1', ratings: [x] }), /Ratings must|Unknown/, 'bad rating ' + JSON.stringify(x)));
+  throws(() => H({ action: 'import', token: A, source: 'english', target: 'tamil', vendors: V, rows: rows }), /locked/, 'import locked after ratings');
+  api.writeScores(); ok(api.sheets.Scores.d.length === 23 && typeof api.sheets.Scores.d[1][2] === 'number', 'Scores tab');
+  // importer
+  var u16 = new Uint8Array([255, 254].concat([...'id\ttarget\tsource\n1\tक\ts1\n'].flatMap(c => [c.charCodeAt(0) & 255, c.charCodeAt(0) >> 8])));
+  var r = await Importer.read([file('x/b1/b1_english_hindi.csv', '\ufeffS. No.,English,Hindi\r\n1,"s1","""ए"", बी\nसी"\r\n2,s2,\r\n'), file('x/b2/b2_en_to_hi.csv', '', u16)]);
+  ok(!r.errors.length && r.pairs.length === 1 && r.pairs[0].rows[0][2] === '"ए", बी\nसी' && r.pairs[0].rows[0][3] === 'क' && r.pairs[0].missing === 2, 'UTF-8, UTF-16, quotes, blanks: ' + r.errors);
+  r = await Importer.read([file('x/b1/b1_english_hindi.csv', 'id,source,translation\n1,a,क\n2,b,ख'), file('x/b2/b2_english_hindi.csv', 'id,source,translation\n1,b,क\n2,a,ख'), file('x/b2/b2_hindi_tamil.csv', '', new Uint8Array([105, 100, 200, 10])), file('x/b2/junk.csv', 'a')]);
+  ok(r.errors.length === 3, 'misaligned, non-Unicode and misnamed files reported: ' + r.errors.join(' | '));
+  r = await Importer.read([file('x/codefork_english_hindi.csv', 'source,translation\na,क'), file('x/other_english_hindi.csv', 'source,translation\na,ख')]);
+  ok(r.vendors.join() === 'codefork,other' && r.pairs[0].vendors.length === 2, 'flat folder uses bidder name in file');
+  var many = Array.from({ length: 100 }, (_, i) => [String(i)]), s = Importer.sample(many, 10, 'k');
+  ok(s.length === 10 && s.join() === Importer.sample(many, 10, 'k').join() && s.join() !== Importer.sample(many, 10, 'z').join(), 'sampling repeatable');
+  // user interface
+  var f = document.getElementById('f'), errs = [];
+  f.src = '../index.html?demo'; await new Promise(r => f.onload = r);
+  var w = f.contentWindow, d = w.document, q = s => d.querySelector(s); w.onerror = m => errs.push(m); w.addEventListener('unhandledrejection', e => errs.push(e.reason)); w.confirm = () => true;
+  var login = async u => { var x = await until(() => q('form'), 'form'); x.u.value = u; x.p.value = 'demo'; x.querySelector('button').click(); };
+  await login('expert1'); (await until(() => q('[data-pair=english_urdu]'), 'pairs')).click();
+  await until(() => q('.item'), 'items'); ok(!/alphatrans|betalingo/.test(d.body.innerHTML), 'UI hides bidder names');
+  for (var n = 1; n <= 3; n++) {
+    await until(() => q('#jump') && q('#jump').value == n - 1, 'question ' + n);
+    d.querySelectorAll('input[value="5"]').forEach(x => x.click());
+    if (location.hash === '#eval') break;
+    q('#next').click();
+  }
+  if (location.hash !== '#eval') {
+    await until(() => q('[data-pair=english_urdu]'), 'home'); ok(/Complete/.test(q('[data-pair=english_urdu]').textContent), 'UI pair completed');
+    q('#out').click(); await login('admin'); await until(() => q('.heat td b'), 'dashboard');
+    ok(/Final/.test(q('.heat').textContent) && d.querySelectorAll('.heat tbody tr').length === 3, 'UI dashboard updated');
+    if (location.hash !== '#dash') {
+      q('[data-go=questions]').click(); (await until(() => q('[data-q]'), 'questions')).click(); ok(/Adequacy \d/.test(q('[data-d="0"]').textContent), 'UI question-wise detail');
+      if (location.hash !== '#ques') { q('[data-go=import]').click(); ok(await until(() => q('#dir'), 'import'), 'UI import page'); }
+    }
+  }
+  ok(!errs.length, 'no script errors ' + errs);
+})().catch(e => { bad++; out.push('FAIL ' + e.stack); }).finally(() => { document.getElementById('log').textContent = out.join('\n') + '\n' + (bad ? bad + ' FAILED' : 'ALL PASSED'); if (location.hash) document.getElementById('log').hidden = true; });
+</script>

@@ -1,0 +1,5 @@
+# Bidder data must never reach this public repository.
+*.csv
+*.xlsx
+*.zip
+!sample-data/**/*.csv
