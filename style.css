@@ -68,3 +68,5 @@ td.n, th.n { text-align: right; white-space: nowrap; }
 .q button { padding: 2px 10px; }
 #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 18px; border-radius: 6px; opacity: 0; pointer-events: none; transition: opacity .2s; }
 #toast.on { opacity: 1; }
+.bidder { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 0 12px; align-items: end; } .bidder .drop { margin-bottom: 14px; }
+@media (max-width: 640px) { .bidder { grid-template-columns: 1fr; border-bottom: 1px solid var(--line); margin-bottom: 12px; } }

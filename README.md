@@ -37,35 +37,32 @@ Add one row per expert in the **Users** tab:
 
 ### 4. Import translations
 
-Log in as `admin`, open **Import** and choose three folders:
+Log in as `admin` and open **Import**. Choose the source folder and the reference folder, then type each bidder's name and choose that bidder's folder. You can add several at once or come back later.
 
 ```
-source/          source_english.csv, source_hindi.csv
-reference/       reference_assamese.csv, reference_tamil.csv, ...   (optional; may be in source/)
-vendor_outputs/
-  acme_technologies/
-    vendor_english_assamese.csv
-    vendor_hindi_assamese.csv
+source/                 source_english.csv, source_hindi.csv
+reference/              reference_assamese.csv, reference_tamil.csv, ...   (optional; may be in source/)
+acme_technologies/      vendor_english_assamese.csv, vendor_hindi_assamese.csv, ...
 ```
 
 - Every file has the columns `id`, `question`, `option_a` to `option_d`, in UTF-8 or UTF-16.
-- The bidder's name is the folder directly inside the bidder folder. Its files may be in deeper folders.
-- File names need a source and a target language, such as `vendor_english_tamil.csv` or `Acme_English_Tamil_source_english.csv`. Common spellings such as `oriya` and `gujrati` are accepted. Other CSV files are listed as not used.
+- The typed name is the bidder's name on the dashboard. If you leave it empty, the folder name is suggested. Capital letters do not make a different bidder.
+- A bidder's files may be in deeper folders. File names need a source and a target language, such as `vendor_english_tamil.csv` or `Acme_English_Tamil_source_english.csv`. Common spellings such as `oriya` and `gujrati` are accepted. Other CSV files are listed as not used.
 - If a bidder has the same language file in two folders, such as two runs, the import stops until you untick one.
 - Rows are matched by `id` only. Bidder files do not repeat the source text, so the import cannot detect a translation placed against the wrong id.
 
 A question and its options are rated together as one translation. An expert sees the English and Hindi sources, a reference translation they can open, then the translations from English and those from Hindi. For English to Hindi, the Hindi source is the reference unless there is a `reference_hindi.csv`.
 
-Import all bidders together. Importing a language pair again replaces its earlier translations.
+Adding a bidder does not change the others, even after rating has started. A bidder without ratings can be replaced or removed. One with ratings is locked.
 
-Choose **All questions** or a **Random sample**, for example 50 of 187. The sample is drawn once, so every bidder, source and target language gets the same question ids. The ids are shown before import, and the sample number is recorded in the `selection` column of the **Pairs** tab. To change the selection, import again before rating starts. Once a pair has ratings, its translations are locked.
+Choose **All questions** or a **Random sample**, for example 50 of 187. The sample is drawn once, so every bidder, source and target language gets the same question ids. The ids are shown before import, and the sample number is recorded in the `selection` column of the **Pairs** tab. The first import fixes the choice for every later bidder. To choose again, remove every bidder before rating starts.
 
 ## Scoring
 
 - A language's score is the mean of all Adequacy and Fluency ratings for that bidder in that target language, across all sentences, experts and both source languages.
 - 4.5 or above: 15 marks. 4.0 to below 4.5: 10. 3.5 to below 4.0: 5. Below 3.5: 0.
 - Slabs are decided from whole-number totals, so nothing is rounded up. Averages on screen are cut at four decimals.
-- Experts see "Bidder A", "Bidder B" and so on. A bidder keeps the same letter for every question, language and expert. The key is in the **Bidders** tab and on the dashboard; experts never receive it. Do not edit that tab once rating has started.
+- Experts see "Bidder A", "Bidder B" and so on. A bidder keeps the same letter for every question, language and expert. Letters are dealt in a secret order until the first rating and are fixed after that. The key is in the **Bidders** tab and on the dashboard; experts never receive it. Do not edit that tab once rating has started.
 - Blank translations are counted on the dashboard but are not rated and do not lower the score.
 - Changing a rating adds a row to the `R_…` tab. The latest one counts and the earlier ones remain as a record.
 

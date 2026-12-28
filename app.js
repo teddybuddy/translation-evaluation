@@ -261,7 +261,7 @@
       for (var p of q.parts) {
         var mine = ready.filter(function (t) { return t.pair === p.pair; });
         if (!mine.length) continue;
-        await call('save', { pair: p.pair, qid: q.qid, ratings: mine.map(function (t) { return { slot: t.slot, a: t.a, f: t.f, comment: t.comment }; }) });
+        await call('save', { pair: p.pair, qid: q.qid, ratings: mine.map(function (t) { return { slot: t.slot, key: t.key, a: t.a, f: t.f, comment: t.comment }; }) });
         mine.forEach(function (t) { t.dirty = false; });
       }
       return true;
@@ -308,7 +308,7 @@
 
   function drawProgress(d) {
     var when = '<div class="row"><h1 class="grow">Progress</h1><span class="small soft" id="when">Updated ' + new Date(d.generated).toLocaleTimeString() + '</span></div>';
-    if (!d.languages.length) { app.innerHTML = when + '<p>No translations yet. Use Import to load the bidder folders.</p>'; return; }
+    if (!d.languages.length) { app.innerHTML = when + '<p>No translations yet. Use Import to add the bidders.</p>'; return; }
     // One row per expert and language, adding up the English and Hindi sources.
     var rows = {}, langs = {}, people = {}, done = 0, total = 0;
     d.languages.forEach(function (l) { langs[l.language] = { language: l.language, done: 0, total: 0, experts: 0, finished: 0 }; });
@@ -346,7 +346,7 @@
 
   function drawDashboard(d) {
     if (!d.bidders.length) {
-      app.innerHTML = '<h1>Dashboard</h1><p>No translations yet. Use Import to load the bidder folders.</p>';
+      app.innerHTML = '<h1>Dashboard</h1><p>No translations yet. Use Import to add the bidders.</p>';
       return;
     }
     app.innerHTML = '<div class="row"><h1 class="grow">Dashboard</h1><span class="small soft" id="when">Updated ' + new Date(d.generated).toLocaleTimeString() + '</span><button id="csv">Download scores</button></div>' +
@@ -375,7 +375,7 @@
   async function questions(here) {
     var pairs = (await call('dashboard')).pairs;
     if (!here()) return;
-    if (!pairs.length) { app.innerHTML = '<h1>Question-wise scores</h1><p>No translations yet. Use Import to load the bidder folders.</p>'; return; }
+    if (!pairs.length) { app.innerHTML = '<h1>Question-wise scores</h1><p>No translations yet. Use Import to add the bidders.</p>'; return; }
     app.innerHTML = '<div class="row"><h1 class="grow">Question-wise scores</h1><label class="small">Language pair <select id="pair" class="cap">' + pairs.map(function (p) {
       return '<option value="' + esc(p.pair) + '">' + esc(p.source) + ' → ' + esc(p.target) + '</option>';
     }).join('') + '</select></label><button id="csv" disabled>Download ratings</button></div><p class="soft">Mean of Adequacy and Fluency for each question. Open a question to see the translations and individual ratings.</p>' + KEY.replace(/\d+ marks: /g, '') + '<div id="result"></div>';
@@ -462,59 +462,124 @@
   }
 
   async function importView(here) {
-    var picker = function (id, title, note) { return '<label class="field">' + title + '<input type="file" id="' + id + '" webkitdirectory multiple><span class="small soft" style="font-weight:400">' + note + '</span></label>'; };
-    app.innerHTML = '<div class="narrow"><h1>Import translations</h1><p>Every file needs the columns <b>id</b>, <b>question</b> and <b>option_a</b> to <b>option_d</b>. Rows are matched by <b>id</b>.</p>' +
+    var have;
+    try {
+      have = await call('imports');
+    } catch (e) {
+      if (e.message !== 'Unknown action.') throw e;
+      throw new Error('The Google Sheet is running an older script. Paste the current Code.gs into Apps Script, then choose Deploy > Manage deployments > Edit > New version.');
+    }
+    if (!here()) return;
+    var folder = function (attr) { return '<input type="file" ' + attr + ' webkitdirectory multiple>'; };
+    var picker = function (id, title, note) { return '<label class="field">' + title + folder('id="' + id + '"') + '<span class="small soft" style="font-weight:400">' + note + '</span></label>'; };
+    app.innerHTML = '<div class="narrow"><h1>Import translations</h1><p>Add one bidder or several. You can come back and add more later.</p><div id="have"></div>' +
       '<div class="panel">' + picker('src', '1. Source folder', 'Contains source_english.csv and source_hindi.csv') +
       picker('refs', '2. Reference folder (optional)', 'Contains files such as reference_tamil.csv. Skip this if they are in the source folder.') +
-      picker('dir', '3. Bidder folder', 'Contains one folder per bidder, with files such as vendor_english_tamil.csv') +
-      '<fieldset><legend>4. Questions to evaluate</legend><p><label><input type="radio" name="which" id="every" checked> All questions</label></p>' +
-      '<p><label><input type="radio" name="which" id="some"> Random sample of</label> <input id="n" type="number" min="1" value="50" style="width:90px" aria-label="Number of questions"> questions <button type="button" id="again">Pick a different sample</button></p></fieldset>' +
-      '<p class="small soft" id="chosen">Every bidder is evaluated on the same questions, in every language.</p></div><div id="found"></div></div>';
-    var seed = 0, reseed = function () { seed = 100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900000; };
-    reseed();
-    var box = $('#found'), off, scanned, reading = 0, inputs = ['#src', '#refs', '#dir'].map(function (s) { return $(s); });
+      '<fieldset><legend>3. Bidders</legend><div id="bidders"></div><p><button type="button" id="more">Add another bidder</button></p></fieldset>' +
+      '<fieldset><legend>4. Questions to evaluate</legend><div id="choice"><p><label><input type="radio" name="which" id="every" checked> All questions</label></p>' +
+      '<p><label><input type="radio" name="which" id="some"> Random sample of</label> <input id="n" type="number" min="1" value="50" style="width:90px" aria-label="Number of questions"> questions <button type="button" id="again">Pick a different sample</button></p></div></fieldset>' +
+      '<p class="small soft" id="chosen"></p></div><div id="found"></div></div>';
+    var SAME = 'Every bidder is evaluated on the same questions, in every language.';
+    var box = $('#found'), off = new Set(), scanned = null, reading = 0, seed = 0;
+    var reseed = function () { seed = 100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900000; };
     var list = function (title, items, cls) {
       return items.length ? '<h2 class="' + cls + '">' + title + '</h2><ul class="small">' + items.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '';
     };
-    inputs.forEach(function (input) {
-      input.onchange = async function () {
-        var n = ++reading;
-        if (!$('#src').files.length || !$('#dir').files.length) { scanned = null; box.innerHTML = '<p class="soft">Choose both the source folder and the bidder folder.</p>'; return; }
-        scanned = null;
-        box.innerHTML = '<p class="soft">Reading files…</p>';
-        var s = await Importer.scan([...$('#src').files, ...$('#refs').files], [...$('#dir').files]);
-        if (!here() || n !== reading) return;
-        scanned = s;
-        off = new Set();
-        found();
-      };
-    });
+    var match = function (name) { return have.bidders.find(function (b) { return b.bidder.toLowerCase() === name.toLowerCase(); }); };
 
-    // Changing the number or drawing again means a sample is wanted.
-    $('#every').onchange = $('#some').onchange = function () { if (scanned) found(); };
-    $('#n').oninput = function () { $('#some').checked = true; if (scanned) found(); };
-    $('#again').onclick = function () { $('#some').checked = true; reseed(); if (scanned) found(); };
+    function showHave() {
+      var fixed = have.ids.length > 0;
+      $('#have').innerHTML = have.bidders.length ? '<h2>Already imported</h2><div class="scroll" style="margin-bottom:14px"><table><tr><th>Bidder</th><th>Shown to experts as</th><th class="n">Language pairs</th><th></th></tr>' + have.bidders.map(function (b, i) {
+        return '<tr><th>' + esc(b.bidder) + '</th><td>Bidder ' + esc(b.label) + '</td><td class="n">' + b.pairs.length + '</td><td>' + (b.rated ? '<span class="soft">Has ratings</span>' : '<button data-rm="' + i + '">Remove</button>') + '</td></tr>';
+      }).join('') + '</table></div>' : '';
+      $('#choice').hidden = fixed;
+      $('#chosen').textContent = fixed ? 'Fixed by the first import: ' + (have.selection || 'the questions already imported') + ' (' + have.ids.length + ' questions). New bidders use the same ones. To choose again, remove every bidder before rating starts.' : SAME;
+      $('#have').querySelectorAll('[data-rm]').forEach(function (b) {
+        b.onclick = async function () {
+          var name = have.bidders[b.dataset.rm].bidder;
+          if (!confirm('Remove ' + name + ' and all its translations from the Google Sheet?')) return;
+          b.disabled = true;
+          b.textContent = 'Removing…';
+          try {
+            await call('removeBidder', { bidder: name });
+            toast(name + ' was removed.');
+          } catch (e) { toast(e.message); }
+          await refresh();
+        };
+      });
+    }
+    async function refresh() {
+      try { var now = await call('imports'); } catch (e) { if (here()) toast(e.message); return; }
+      if (!here()) return;
+      have = now;
+      showHave();
+      if (scanned) found();
+    }
+
+    function addRow() {
+      var row = document.createElement('div');
+      row.className = 'bidder';
+      row.innerHTML = '<label class="field">Bidder name<input type="text" class="name" maxlength="100" autocomplete="off"></label><label class="field">Bidder folder' + folder('class="dir"') + '</label><button type="button" class="drop" aria-label="Remove this row">✕</button>';
+      $('#bidders').append(row);
+      $('.name', row).oninput = function () {
+        if (!scanned) return;
+        var o = scanned.owners.find(function (x) { return x.row === row; });
+        if (o) { o.name = $('.name', row).value; found(); }
+      };
+      $('.dir', row).onchange = function () {
+        var f = $('.dir', row).files[0];
+        // A starting point only. The administrator can type over it.
+        if (f && !$('.name', row).value.trim()) $('.name', row).value = (f.webkitRelativePath || f.path || '').split('/')[0];
+        read();
+      };
+      $('.drop', row).onclick = function () { row.remove(); if (!$('.bidder')) addRow(); read(); };
+    }
+
+    async function read() {
+      var n = ++reading;
+      scanned = null;
+      off = new Set();
+      var owners = [...app.querySelectorAll('.bidder')].map(function (row) { return { row: row, name: $('.name', row).value, files: [...$('.dir', row).files] }; }).filter(function (o) { return o.files.length; });
+      if (!$('#src').files.length || !owners.length) { box.innerHTML = '<p class="soft">Choose the source folder and at least one bidder folder.</p>'; return; }
+      box.innerHTML = '<p class="soft">Reading files…</p>';
+      var s = await Importer.scan([...$('#src').files, ...$('#refs').files], owners);
+      if (!here() || n !== reading) return;
+      // The name may have been typed while the files were being read.
+      s.owners.forEach(function (o) { o.name = $('.name', o.row).value; });
+      scanned = s;
+      found();
+    }
 
     function found() {
-      var r = Importer.build(scanned, off), ids = Importer.shared(r.pairs), n = Number($('#n').value), some = $('#some').checked, keep = null;
-      var note = 'Every bidder is evaluated on the same questions, in every language.', selection = 'all questions';
-      if (some && r.pairs.length) {
-        if (n >= 1 && n <= ids.length && n % 1 === 0) {
-          var picked = Importer.sample(ids, n, seed);
-          keep = new Set(picked);
-          selection = n + ' of ' + ids.length + ', sample ' + seed;
-          note = 'Sample ' + seed + ': ' + n + ' of ' + ids.length + ' questions, the same for every bidder and language. Question ids: ' + picked.join(', ');
-        } else r.errors.push('Enter a whole number of questions from 1 to ' + ids.length + '.');
+      var r = Importer.build(scanned, off), keep = null, selection = 'all questions';
+      r.vendors.forEach(function (v) {
+        var b = match(v);
+        if (b && b.rated) r.errors.push(b.bidder + ' is already imported and has ratings, so its translations cannot be replaced.');
+        else if (b) r.warnings.push(b.bidder + ' is already imported. These files will replace its translations.');
+      });
+      if (have.ids.length) {
+        if (have.selection !== 'all questions') keep = new Set(have.ids);
+        selection = have.selection;
+      } else {
+        var ids = Importer.shared(scanned), n = Number($('#n').value), note = SAME;
+        if ($('#some').checked) {
+          if (n >= 1 && n <= ids.length && n % 1 === 0) {
+            var picked = Importer.sample(ids, n, seed);
+            keep = new Set(picked);
+            selection = n + ' of ' + ids.length + ', sample ' + seed;
+            note = 'Sample ' + seed + ': ' + n + ' of ' + ids.length + ' questions, the same for every bidder and language. Question ids: ' + picked.join(', ');
+          } else r.errors.push('Enter a whole number of questions from 1 to ' + ids.length + '.');
+        }
+        $('#chosen').textContent = note;
       }
-      $('#chosen').textContent = note;
-      var chosen = r.pairs.map(function (p) { return keep ? p.rows.filter(function (x) { return keep.has(x[0]); }) : p.rows; });
-      box.innerHTML = '<h2>' + r.vendors.length + ' bidder' + (r.vendors.length === 1 ? '' : 's') + ', ' + r.pairs.length + ' language pair' + (r.pairs.length === 1 ? '' : 's') + '</h2>' +
+      box.innerHTML = '<h2>Ready to add: ' + (r.vendors.map(esc).join(', ') || 'no bidder') + '</h2>' +
         (r.folders.length ? '<div class="scroll"><table><tr><th>Bidder</th><th>Use files from</th><th class="n">Files</th></tr>' + r.folders.map(function (d, i) {
-          return '<tr><th>' + esc(d.bidder) + '</th><td><label><input type="checkbox" data-f="' + i + '"' + (d.on ? ' checked' : '') + '> ' + esc(d.folder || 'top folder') + '</label></td><td class="n">' + d.files + (d.bad ? ', <span class="error">' + d.bad + ' unreadable</span>' : '') + '</td></tr>';
+          return '<tr><th>' + esc(d.bidder || '(no name)') + '</th><td><label><input type="checkbox" data-f="' + i + '"' + (d.on ? ' checked' : '') + '> ' + esc(d.folder || 'top folder') + '</label></td><td class="n">' + d.files + (d.bad ? ', <span class="error">' + d.bad + ' unreadable</span>' : '') + '</td></tr>';
         }).join('') + '</table></div>' : '') + list('Fix these before importing', r.errors, 'error') + list('Please check', r.warnings, 'warn') +
         (r.ignored.length ? '<details class="small" style="margin:14px 0"><summary>' + r.ignored.length + ' other CSV file(s) not used</summary><ul>' + r.ignored.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></details>' : '') +
         (r.pairs.length ? '<h2>Language pairs</h2><div class="scroll"><table><tr><th>Language pair</th><th class="n">Questions</th><th class="n">Bidders</th><th class="n">Blank</th><th>Status</th></tr>' + r.pairs.map(function (p, i) {
-          return '<tr><th class="cap">' + esc(p.source) + ' → ' + esc(p.target) + '</th><td class="n">' + chosen[i].length + '</td><td class="n">' + p.vendors.length + '</td><td class="n">' + chosen[i].reduce(function (s, x) { return s + x.slice(2, -1).filter(function (t) { return !t; }).length; }, 0) + '</td><td id="s' + i + '">' + (r.errors.length ? '–' : 'Ready') + '</td></tr>';
+          var rows = p.rows.filter(function (x) { return !keep || keep.has(x[0]); });
+          return '<tr><th class="cap">' + esc(p.source) + ' → ' + esc(p.target) + '</th><td class="n">' + rows.length + '</td><td class="n">' + p.vendors.length + '</td><td class="n">' + rows.reduce(function (s, x) { return s + x.slice(2, -1).filter(function (t) { return !t; }).length; }, 0) + '</td><td id="s' + i + '">' + (r.errors.length ? '–' : 'Ready') + '</td></tr>';
         }).join('') + '</table></div><p style="margin-top:14px"><button class="main" id="send"' + (r.errors.length ? ' disabled' : '') + '>Import to Google Sheet</button></p>' : '');
       box.querySelectorAll('[data-f]').forEach(function (c) {
         c.onchange = function () {
@@ -525,26 +590,40 @@
       });
       if (!$('#send')) return;
       $('#send').onclick = async function () {
-        var bad = 0;
-        var controls = inputs.concat([$('#send'), $('#every'), $('#some'), $('#n'), $('#again')], [...box.querySelectorAll('[data-f]')]);
+        var bad = 0, controls = [...app.querySelectorAll('button, input')].filter(function (x) { return !x.disabled; });
         controls.forEach(function (x) { x.disabled = true; });
         for (var i = 0; i < r.pairs.length; i++) {
-          var p = r.pairs[i];
-          $('#s' + i).textContent = 'Importing…';
-          try {
-            var out = await call('import', { source: p.source, target: p.target, vendors: p.vendors, rows: chosen[i], selection: selection });
+          var p = r.pairs[i], failed = [];
+          for (var v of p.vendors) {
+            $('#s' + i).textContent = 'Importing ' + v + '…';
+            try {
+              await call('addBidder', { source: p.source, target: p.target, bidder: v, selection: selection, rows: Importer.rowsFor(p, v, keep) });
+            } catch (e) { failed.push(v + ': ' + e.message); }
             if (!here()) return;
-            $('#s' + i).textContent = 'Imported, ' + out.questions + ' questions';
-          } catch (e) {
-            if (!here()) return;
-            bad++;
-            $('#s' + i).innerHTML = '<span class="error">' + esc(e.message) + '</span>';
           }
+          bad += failed.length ? 1 : 0;
+          $('#s' + i).innerHTML = failed.length ? '<span class="error">' + failed.map(esc).join('<br>') + '</span>' : 'Imported';
         }
         controls.forEach(function (x) { x.disabled = false; });
-        toast(bad ? bad + ' language pair(s) were not imported.' : 'All language pairs imported.');
+        if (bad) { toast(bad + ' language pair(s) were not fully imported. You can press Import again.'); return; }
+        // Ready for the next bidder. The source and reference folders stay chosen.
+        scanned = null;
+        $('#bidders').innerHTML = '';
+        addRow();
+        box.innerHTML = '<p class="panel" id="done"><b>' + r.vendors.map(esc).join(', ') + '</b> imported: ' + r.pairs.length + ' language pair' + (r.pairs.length === 1 ? '' : 's') + '. You can add another bidder above.</p>';
+        await refresh();
       };
     }
+
+    reseed();
+    addRow();
+    showHave();
+    $('#src').onchange = $('#refs').onchange = read;
+    $('#more').onclick = addRow;
+    // Changing the number or drawing again means a sample is wanted.
+    $('#every').onchange = $('#some').onchange = function () { if (scanned) found(); };
+    $('#n').oninput = function () { $('#some').checked = true; if (scanned) found(); };
+    $('#again').onclick = function () { $('#some').checked = true; reseed(); if (scanned) found(); };
   }
 
   /* ---------- start ---------- */

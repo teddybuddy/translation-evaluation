@@ -76,9 +76,9 @@ var Importer = (function () {
 
   function pathOf(f) { return f.webkitRelativePath || f.path || f.name; }
 
-  // Reads the files once. texts: source and reference files. bids: everything in the bidder folder.
-  async function scan(texts, bids) {
-    var s = { source: {}, reference: {}, files: [], ignored: [], errors: [] };
+  // Reads the files once. texts: source and reference files. bidders: [{ name, files }], one per chosen folder.
+  async function scan(texts, bidders) {
+    var s = { source: {}, reference: {}, owners: bidders, files: [], ignored: [], errors: [] };
     var csv = function (f) { return /\.csv$/i.test(f.name); };
     for (var f of texts.filter(csv)) {
       var n = fromName(f.name);
@@ -87,24 +87,33 @@ var Importer = (function () {
       if (s[n.kind][key]) { s.errors.push('There is more than one ' + n.kind + ' file for ' + key + '.'); continue; }
       try { s[n.kind][key] = questions(decode(await f.arrayBuffer())); } catch (e) { s.errors.push(pathOf(f) + ' ' + e.message); }
     }
-    for (f of bids.filter(csv)) {
-      n = fromName(f.name);
-      if (!n || n.kind !== 'bidder') { s.ignored.push(pathOf(f)); continue; }
-      // chosen folder / bidder / any folders / file
-      var parts = pathOf(f).split('/').slice(0, -1);
-      var item = { path: pathOf(f), bidder: parts[1] || parts[0] || '', folder: parts.slice(2).join('/'), source: n.source, target: n.target };
-      try { item.data = questions(decode(await f.arrayBuffer())); } catch (e) { item.error = e.message; }
-      s.files.push(item);
+    for (var i = 0; i < bidders.length; i++) {
+      for (f of bidders[i].files.filter(csv)) {
+        n = fromName(f.name);
+        if (!n || n.kind !== 'bidder') { s.ignored.push(pathOf(f)); continue; }
+        var item = { path: pathOf(f), owner: i, folder: pathOf(f).split('/').slice(1, -1).join('/'), source: n.source, target: n.target };
+        try { item.data = questions(decode(await f.arrayBuffer())); } catch (e) { item.error = e.message; }
+        s.files.push(item);
+      }
     }
     return s;
   }
 
-  function folderKey(x) { return x.bidder + '\n' + x.folder; }
+  function folderKey(x) { return x.owner + '\n' + x.folder; }
+  function clean(name) { return name.replace(/\s+/g, ' ').trim(); }
 
   // Lines everything up by question id. off: Set of folderKey values the administrator has unticked.
   function build(s, off) {
     var errors = s.errors.slice(), warnings = [], folders = new Map(), used = new Map(), clash = new Map(), bidders = new Set();
+    // Names are read here, so they can be corrected without reading the files again.
+    s.owners.forEach(function (o, i) {
+      var name = clean(o.name), root = o.files.length ? pathOf(o.files[0]).split('/')[0] : '';
+      if (!name) errors.push('Type the bidder name for the folder "' + root + '".');
+      else if (s.owners.some(function (x, j) { return j < i && clean(x.name).toLowerCase() === name.toLowerCase(); })) errors.push('The bidder name "' + name + '" is used twice.');
+      if (!s.files.some(function (x) { return x.owner === i; })) errors.push((name || root) + ': no translation files were found. Names should look like vendor_english_tamil.csv.');
+    });
     s.files.forEach(function (x) {
+      x.bidder = clean(s.owners[x.owner].name);
       var k = folderKey(x), d = folders.get(k);
       if (!d) folders.set(k, d = { key: k, bidder: x.bidder, folder: x.folder, files: 0, bad: 0, on: !off || !off.has(k) });
       d.files++;
@@ -120,9 +129,7 @@ var Importer = (function () {
       if (d.errors) errors.push((d.errors.length > 1 ? d.bidder + ', ' + (d.folder || 'top folder') + ': ' + d.errors.length + ' files cannot be read. The first is ' : '') + d.errors[0]);
     });
     bidders = [...bidders].sort();
-    if (!s.files.length) errors.push('No bidder files were found. Names should look like vendor_english_tamil.csv.');
     bidders.forEach(function (b) {
-      if (!b || /^(rounds?|runs?|vendors?)([\s_\-\d]|$)/i.test(b)) errors.push('"' + b + '" does not look like a bidder name. Choose the folder that holds all the bidder folders.');
       if (![...folders.values()].some(function (d) { return d.bidder === b && d.on; })) warnings.push(b + ' is left out because none of its folders is ticked.');
     });
     used.forEach(function (list) {
@@ -135,6 +142,13 @@ var Importer = (function () {
 
     var active = bidders.filter(function (b) { return [...folders.values()].some(function (d) { return d.bidder === b && d.on; }); });
     var names = [...new Set([...used.values()].map(function (l) { return l[0].source + '_' + l[0].target; }))].sort();
+    active.forEach(function (b) {
+      var none = [];
+      ['english', 'hindi'].forEach(function (from) {
+        Object.keys(LANGUAGES).forEach(function (to) { if (from !== to && !used.has(JSON.stringify([from, to, b]))) none.push(from + ' to ' + to); });
+      });
+      if (none.length) warnings.push(b + ' has no file for ' + none.length + ' of 27 language pairs: ' + none.join(', ') + '.');
+    });
     var noSource = new Set(), strays = new Map(), pairs = [];
     names.forEach(function (name) {
       var source = name.split('_')[0], target = name.split('_')[1], src = s.source[source];
@@ -143,7 +157,7 @@ var Importer = (function () {
       var ref = s.reference[target] || (target === 'hindi' ? s.source.hindi : null), vendors = [], data = [], blank = 0, part = 0;
       active.forEach(function (b) {
         var x = (used.get(JSON.stringify([source, target, b])) || [])[0];
-        if (!x) { warnings.push(name + ': no file from ' + b + '.'); return; }
+        if (!x) return;
         if (!x.data) return;
         vendors.push(b);
         data.push(x.data);
@@ -177,11 +191,16 @@ var Importer = (function () {
     return { pairs: pairs, vendors: active, folders: [...folders.values()], errors: errors, warnings: warnings, ignored: s.ignored };
   }
 
-  // Ids present in every language pair, so one sample can serve them all.
-  function shared(pairs) {
-    if (!pairs.length) return [];
-    var sets = pairs.map(function (p) { return new Set(p.rows.map(function (r) { return r[0]; })); });
-    return [...sets[0]].filter(function (id) { return sets.every(function (s) { return s.has(id); }); });
+  // Ids present in every source file, so one sample can serve all languages.
+  function shared(s) {
+    var maps = Object.keys(s.source).map(function (k) { return s.source[k]; });
+    return maps.length ? [...maps[0].keys()].filter(function (id) { return maps.every(function (m) { return m.has(id); }); }) : [];
+  }
+
+  // Rows of one bidder for the server: id, source, reference, translation. keep: Set of ids, or null for all.
+  function rowsFor(p, bidder, keep) {
+    var c = p.vendors.indexOf(bidder) + 2;
+    return p.rows.filter(function (r) { return !keep || keep.has(r[0]); }).map(function (r) { return [r[0], r[1], r[r.length - 1], r[c]]; });
   }
 
   // Picks n ids. The same ids, n and seed always give the same sample.
@@ -198,5 +217,5 @@ var Importer = (function () {
     return ids.filter(function (id) { return keep.has(id); });
   }
 
-  return { scan: scan, build: build, shared: shared, sample: sample, fromName: fromName };
+  return { scan: scan, build: build, shared: shared, rowsFor: rowsFor, sample: sample, fromName: fromName };
 })();

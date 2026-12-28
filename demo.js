@@ -13,6 +13,7 @@ var Demo = (function () {
         getLastColumn: function () { return d.reduce(function (m, r) { return Math.max(m, r.length); }, 0); },
         getMaxRows: function () { return 1e6; }, getMaxColumns: function () { return 1e3; },
         setFrozenRows: function () {}, deleteRow: function (r) { d.splice(r - 1, 1); },
+        deleteColumn: function (c) { d.forEach(function (r) { r.splice(c - 1, 1); }); },
         getRange: function (r, c, h, w) {
           var range = {
             setNumberFormat: function () { return range; },
@@ -85,15 +86,16 @@ var Demo = (function () {
       file.path = path;
       return file;
     };
-    var bids = [];
-    ['alphatrans', 'betalingo', 'gammatext'].forEach(function (v) {
-      ['english_assamese', 'hindi_assamese', 'english_hindi', 'english_urdu'].forEach(function (p) { bids.push('vendor_outputs/' + v + '/vendor_' + p + '.csv'); });
-    });
+    var bidders = await Promise.all(['alphatrans', 'betalingo', 'gammatext'].map(async function (v) {
+      return { name: v, files: await Promise.all(['english_assamese', 'hindi_assamese', 'english_hindi', 'english_urdu'].map(function (p) { return fetchFile('vendor_outputs/' + v + '/vendor_' + p + '.csv'); })) };
+    }));
     var texts = ['source/source_english.csv', 'source/source_hindi.csv', 'reference/reference_assamese.csv', 'reference/reference_urdu.csv'];
-    var found = await Importer.scan(await Promise.all(texts.map(fetchFile)), await Promise.all(bids.map(fetchFile)));
+    var found = await Importer.scan(await Promise.all(texts.map(fetchFile)), bidders);
     var admin = api.handle({ action: 'login', username: 'admin', password: 'demo' }).token;
     for (var pair of Importer.build(found).pairs) {
-      api.handle({ action: 'import', token: admin, source: pair.source, target: pair.target, vendors: pair.vendors, rows: pair.rows });
+      pair.vendors.forEach(function (v) {
+        api.handle({ action: 'addBidder', token: admin, source: pair.source, target: pair.target, bidder: v, rows: Importer.rowsFor(pair, v) });
+      });
     }
     // One expert has already finished, so the dashboard has something to show.
     var ex = api.handle({ action: 'login', username: 'expert2', password: 'demo' }).token;
@@ -106,7 +108,7 @@ var Demo = (function () {
       api.handle({ action: 'load', token: ex, pair: p.pair }).questions.forEach(function (q, n) {
         api.handle({ action: 'save', token: ex, pair: p.pair, qid: q.qid, ratings: q.items.map(function (t) {
           var s = quality[q.qid + '|' + t.text];
-          return { slot: t.slot, a: s, f: n ? s : Math.max(1, s - 1), comment: '' };
+          return { key: t.key, a: s, f: n ? s : Math.max(1, s - 1), comment: '' };
         }) });
       });
     });
