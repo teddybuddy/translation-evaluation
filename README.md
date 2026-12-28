@@ -58,9 +58,13 @@ To rate a sample, enter the number of questions and a seed. Every bidder and sou
 - A language's score is the mean of all Adequacy and Fluency ratings for that bidder in that target language, across all sentences, experts and both source languages.
 - 4.5 or above: 15 marks. 4.0 to below 4.5: 10. 3.5 to below 4.0: 5. Below 3.5: 0.
 - Slabs are decided from whole-number totals, so nothing is rounded up. Averages on screen are cut at four decimals.
-- Experts see "Translation 1, 2, 3…" in an order that changes per question and expert. Bidder names are never sent to them.
+- Experts see "Bidder A", "Bidder B" and so on. A bidder keeps the same letter for every question, language and expert. The key is in the **Bidders** tab and on the dashboard; experts never receive it. Do not edit that tab once rating has started.
 - Blank translations are counted on the dashboard but are not rated and do not lower the score.
 - Changing a rating adds a row to the `R_…` tab. The latest one counts and the earlier ones remain as a record.
+
+## Progress
+
+The **Progress** page shows how much is done overall, by language and by expert, with each expert's last rating time. It refreshes every 30 seconds.
 
 ## Updating the script
 

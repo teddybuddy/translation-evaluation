@@ -35,7 +35,12 @@ async function until(fn, what) { for (var i = 0; i < 200; i++) { var x = fn(); i
   var L = H({ action: 'load', token: R, pair: 'english_tamil' });
   ok(L.questions[0].items.length === 11 && L.questions[1].items.length === 10, 'blank translation not shown');
   ok(!/"v\d+"/.test(JSON.stringify(L)) && L.questions[0].items[0].text[0] === '=', 'bidder names hidden, text intact');
-  ok(L.questions[0].items.map(x => x.text.slice(1, -8)).join() !== L.questions[1].items.map(x => x.text.slice(1, -8)).join(), 'order differs by question');
+  var who = (tok, pair) => H({ action: 'load', token: tok, pair: pair }).questions.map(q => q.items.map(x => x.slot + /v\d+/.exec(x.text)[0]));
+  var W = who(R, 'english_tamil');
+  ok(W[0].map(x => x[0]).join('') === 'ABCDEFGHIJK' && W[1].every(x => W[0].includes(x)) && W[0].join() === who(M, 'hindi_tamil')[0].join(), 'one fixed letter per bidder for all questions, sources and experts');
+  ok(W[0].map(x => x.slice(1)).join() !== V.slice().sort().join(), 'letters do not follow the alphabet');
+  H({ action: 'import', token: A, source: 'english', target: 'odia', vendors: ['aaa', 'v0'], rows: [['1', 's', 'x', 'y']] });
+  ok(api.sheets.Bidders.d.length === 13 && api.sheets.Bidders.d[12].join() === 'L,aaa' && who(R, 'english_tamil')[0].join() === W[0].join(), 'later bidder gets the next letter, others keep theirs');
   var rateAll = (tok, pair, fn) => H({ action: 'load', token: tok, pair: pair }).questions.forEach(q => H({ action: 'save', token: tok, pair: pair, qid: q.qid, ratings: q.items.map(t => Object.assign({ slot: t.slot }, fn(+/=v(\d+)q/.exec(t.text)[1], q.qid))) }));
   rateAll(R, 'english_tamil', v => v === 0 ? { a: 5, f: 5 } : v === 1 ? { a: 4, f: 5, comment: '=1+1 அ' } : { a: 3, f: 4 });
   var cell = (v, l) => { var d = H({ action: 'dashboard', token: A }); return d.bidders.find(b => b.bidder === v).cells[d.languages.findIndex(x => x.language === l)]; };
@@ -46,9 +51,9 @@ async function until(fn, what) { for (var i = 0; i < 200; i++) { var x = fn(); i
   ok(cell('v0', 'tamil').average === 4 && cell('v0', 'tamil').done === 2, 're-rating replaces, not adds');
   rateAll(R, 'hindi_tamil', () => ({ a: 5, f: 5 })); rateAll(M, 'english_tamil', () => ({ a: 5, f: 4 })); rateAll(M, 'hindi_tamil', () => ({ a: 4, f: 4 }));
   ok(cell('v0', 'tamil').average === (4 + 5 + 4.5 + 4) / 4 && cell('v0', 'tamil').complete && cell('v3', 'tamil').complete, 'pooled across sources and raters, final');
-  [{ slot: 0, a: 6, f: 1 }, { slot: 0, a: 4.5, f: 1 }, { slot: 0, a: '5', f: 1 }, { slot: 99, a: 5, f: 1 }].forEach(x => throws(() => H({ action: 'save', token: R, pair: 'english_tamil', qid: 'q1', ratings: [x] }), /Ratings must|Unknown/, 'bad rating ' + JSON.stringify(x)));
+  [{ slot: 'A', a: 6, f: 1 }, { slot: 'A', a: 4.5, f: 1 }, { slot: 'A', a: '5', f: 1 }, { slot: 99, a: 5, f: 1 }].forEach(x => throws(() => H({ action: 'save', token: R, pair: 'english_tamil', qid: 'q1', ratings: [x] }), /Ratings must|Unknown/, 'bad rating ' + JSON.stringify(x)));
   throws(() => H({ action: 'import', token: A, source: 'english', target: 'tamil', vendors: V, rows: rows }), /locked/, 'import locked after ratings');
-  api.writeScores(); ok(api.sheets.Scores.d.length === 23 && typeof api.sheets.Scores.d[1][2] === 'number', 'Scores tab');
+  api.writeScores(); ok(api.sheets.Scores.d.length === 25 && api.sheets.Scores.d.some(r => r[0] === 'v0' && r[1] === 'tamil' && r[2] === 4.375 && r[3] === 10), 'Scores tab');
   // importer
   var u16 = new Uint8Array([255, 254].concat([...'id\ttarget\tsource\n1\tक\ts1\n'].flatMap(c => [c.charCodeAt(0) & 255, c.charCodeAt(0) >> 8])));
   var r = await Importer.read([file('x/b1/b1_english_hindi.csv', '\ufeffS. No.,English,Hindi\r\n1,"s1","""ए"", बी\nसी"\r\n2,s2,\r\n'), file('x/b2/b2_en_to_hi.csv', '', u16)]);
@@ -66,6 +71,7 @@ async function until(fn, what) { for (var i = 0; i < 200; i++) { var x = fn(); i
   var login = async u => { var x = await until(() => q('form'), 'form'); x.u.value = u; x.p.value = 'demo'; x.querySelector('button').click(); };
   await login('expert1'); (await until(() => q('[data-lang=assamese]'), 'pairs')).click();
   await until(() => q('.item'), 'items'); ok(!/alphatrans|betalingo/.test(d.body.innerHTML), 'UI hides bidder names');
+  ok([...d.querySelectorAll('.item h3')].map(x => x.textContent).join() === 'Bidder A,Bidder B,Bidder C,Bidder A,Bidder B,Bidder C' && /^0 of 18/.test(q('#count').textContent), 'UI bidder labels and progress count');
   ok([...d.querySelectorAll('.source .text')].map(x => x.textContent.slice(0, 5)).join() === 'The t,रेलगा' && [...d.querySelectorAll('main h2')].map(x => x.textContent).join() === 'assamese translated from english,assamese translated from hindi' && d.querySelectorAll('.item').length === 6, 'UI shows both sources, then translations from each');
   ok(d.querySelectorAll('[data-lang]').length === 0 && d.querySelector('#jump').options.length === 3, 'UI joins sources on question id');
   for (var n = 1; n <= 3; n++) {
@@ -79,6 +85,9 @@ async function until(fn, what) { for (var i = 0; i < 200; i++) { var x = fn(); i
     q('#out').click(); await login('admin'); await until(() => q('.heat td b'), 'dashboard');
     ok(/Final/.test(q('.heat').textContent) && d.querySelectorAll('.heat tbody tr').length === 3, 'UI dashboard updated');
     if (location.hash !== '#dash') {
+      q('[data-go=progress]').click(); await until(() => q('.tile'), 'progress');
+      ok(/^75%/.test(q('.tile b').textContent) && /Demo expert 1Assamese100%0Finished/i.test(q('main').textContent) && /Demo expert 1Hindi0%9Not started/i.test(q('main').textContent), 'UI progress page ' + q('.tile').textContent);
+      if (location.hash === '#prog') return;
       q('[data-go=questions]').click(); (await until(() => q('[data-q]'), 'questions')).click(); ok(/Adequacy \d/.test(q('[data-d="0"]').textContent), 'UI question-wise detail');
       if (location.hash !== '#ques') { q('[data-go=import]').click(); ok(await until(() => q('#dir'), 'import'), 'UI import page'); }
     }

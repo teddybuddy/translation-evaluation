@@ -5,6 +5,7 @@
  * Tabs:
  *   Users                username | name | role | languages | new_password | password_hash | salt | active
  *   Pairs                one row per imported language pair
+ *   Bidders              the letter experts see for each bidder. Keep this private.
  *   T_<source>_<target>  translations: qid | source | one column per bidder
  *   R_<source>_<target>  ratings log (append only; the latest row per rater + question + bidder counts)
  *   Scores               written on demand from the "Evaluation" menu
@@ -12,6 +13,7 @@
 var SESSION_HOURS = 12;
 var USER_HEAD = ['username', 'name', 'role', 'languages', 'new_password', 'password_hash', 'salt', 'active'];
 var PAIR_HEAD = ['pair', 'source', 'target', 'questions', 'vendors', 'missing', 'imported_at'];
+var BIDDER_HEAD = ['label', 'bidder'];
 var RATING_HEAD = ['timestamp', 'rater', 'qid', 'bidder', 'adequacy', 'fluency', 'comment'];
 
 /* ---------- entry points ---------- */
@@ -236,7 +238,7 @@ function latest_(p) {
   var map = {};
   readRows_(ss_().getSheetByName('R_' + p.pair)).forEach(function (r) {
     map[JSON.stringify([String(r[1]), String(r[2]), String(r[3])])] = {
-      rater: String(r[1]), qid: String(r[2]), vendor: String(r[3]),
+      at: String(r[0]), rater: String(r[1]), qid: String(r[2]), vendor: String(r[3]),
       a: Number(r[4]), f: Number(r[5]), comment: String(r[6])
     };
   });
@@ -247,17 +249,18 @@ function latest_(p) {
 function totals_(p) {
   var sh = ss_().getSheetByName('R_' + p.pair);
   var n = sh ? sh.getLastRow() : 0;
-  if (n < 2) return { v: {}, r: {} };
-  var cache = CacheService.getScriptCache(), key = 'tot_' + hmac_(p.pair).slice(0, 32) + '_' + n;
+  if (n < 2) return { v: {}, r: {}, last: {} };
+  var cache = CacheService.getScriptCache(), key = 'tot2_' + hmac_(p.pair).slice(0, 32) + '_' + n;
   var hit = cache.get(key);
   if (hit) return JSON.parse(hit);
-  var t = { v: {}, r: {} };
+  var t = { v: {}, r: {}, last: {} };
   latest_(p).forEach(function (x) {
     var v = t.v[x.vendor] || (t.v[x.vendor] = [0, 0]);
     v[0] += x.a + x.f;
     v[1] += 2;
     var r = t.r[x.rater] || (t.r[x.rater] = {});
     r[x.vendor] = (r[x.vendor] || 0) + 1;
+    if (!(t.last[x.rater] > x.at)) t.last[x.rater] = x.at;
   });
   cache.put(key, JSON.stringify(t), 600);
   return t;
@@ -282,23 +285,43 @@ function pairsFor_(user) {
   });
 }
 
-// Bidder order for one rater and question. Slot numbers are all the browser sees.
-function order_(user, p, qid) {
-  var seed = parseInt(hmac_('order|' + user.username + '|' + p.pair + '|' + qid).slice(0, 8), 16);
-  var list = p.vendors.slice();
-  for (var i = list.length - 1; i > 0; i--) {
-    seed = (seed * 1664525 + 1013904223) % 4294967296;
-    var j = Math.floor(seed / 4294967296 * (i + 1)), t = list[i];
-    list[i] = list[j];
-    list[j] = t;
-  }
-  return list;
+// Fixed letter for each bidder: { bidder: 'A' }. New bidders are added in an
+// order based on the secret, so letters do not follow the alphabet.
+function readLabels_() {
+  var map = {};
+  readRows_(ss_().getSheetByName('Bidders')).forEach(function (r) { map[String(r[1])] = String(r[0]); });
+  return map;
+}
+
+function addLabels_(vendors) {
+  var map = readLabels_(), n = Object.keys(map).length;
+  var fresh = vendors.filter(function (v) { return !map[v]; }).map(function (v) { return [hmac_('label|' + v), v]; }).sort();
+  appendRows_(ensureSheet_('Bidders', BIDDER_HEAD), fresh.map(function (x) {
+    var i = n++, label = '';
+    do { label = String.fromCharCode(65 + i % 26) + label; i = Math.floor(i / 26) - 1; } while (i >= 0);
+    map[x[1]] = label;
+    return [label, x[1]];
+  }));
+  return map;
+}
+
+function labels_(vendors) {
+  var map = readLabels_();
+  if (vendors.every(function (v) { return map[v]; })) return map;
+  return withLock_(function () { return addLabels_(vendors); });
+}
+
+// Bidders of a pair in label order: [{ label, vendor, column }].
+function labelled_(p) {
+  var map = labels_(p.vendors);
+  return p.vendors.map(function (v, i) { return { label: map[v], vendor: v, column: i + 2 }; })
+    .sort(function (a, b) { return a.label.length - b.label.length || (a.label < b.label ? -1 : 1); });
 }
 
 function load_(user, req) {
   var p = pair_(req.pair);
   if (!covers_(user, p.target)) fail_('This language is not assigned to you.');
-  var mine = {};
+  var mine = {}, bidders = labelled_(p);
   latest_(p).forEach(function (x) {
     if (x.rater === user.username) mine[JSON.stringify([x.qid, x.vendor])] = x;
   });
@@ -306,11 +329,11 @@ function load_(user, req) {
     pair: p.pair, source: p.source, target: p.target,
     questions: readRows_(ss_().getSheetByName('T_' + p.pair)).map(function (r) {
       var qid = String(r[0]), items = [];
-      order_(user, p, qid).forEach(function (v, slot) {
-        var text = String(r[2 + p.vendors.indexOf(v)]);
+      bidders.forEach(function (b) {
+        var text = String(r[b.column]);
         if (!text.trim()) return;
-        var m = mine[JSON.stringify([qid, v])];
-        items.push({ slot: slot, text: text, a: m ? m.a : 0, f: m ? m.f : 0, comment: m ? m.comment : '' });
+        var m = mine[JSON.stringify([qid, b.vendor])];
+        items.push({ slot: b.label, text: text, a: m ? m.a : 0, f: m ? m.f : 0, comment: m ? m.comment : '' });
       });
       return { qid: qid, source: String(r[1]), items: items };
     })
@@ -322,14 +345,15 @@ function save_(user, req) {
   if (!covers_(user, p.target)) fail_('This language is not assigned to you.');
   var row = readRows_(ss_().getSheetByName('T_' + p.pair)).filter(function (r) { return String(r[0]) === qid; })[0];
   if (!row) fail_('Unknown question.');
-  var order = order_(user, p, qid), now = new Date().toISOString(), seen = {};
+  var bidders = {}, now = new Date().toISOString(), seen = {};
+  labelled_(p).forEach(function (b) { bidders['_' + b.label] = b; });
   var valid = function (n) { return n === 1 || n === 2 || n === 3 || n === 4 || n === 5; };
   var rows = (req.ratings || []).map(function (x) {
-    var v = order[x.slot];
-    if (v === undefined || seen[x.slot] || !String(row[2 + p.vendors.indexOf(v)]).trim()) fail_('Unknown translation.');
+    var b = bidders['_' + x.slot];
+    if (!b || seen[x.slot] || !String(row[b.column]).trim()) fail_('Unknown translation.');
     if (!valid(x.a) || !valid(x.f)) fail_('Ratings must be whole numbers from 1 to 5.');
     seen[x.slot] = true;
-    return [now, user.username, qid, v, x.a, x.f, String(x.comment || '').slice(0, 2000)];
+    return [now, user.username, qid, b.vendor, x.a, x.f, String(x.comment || '').slice(0, 2000)];
   });
   if (rows.length) {
     withLock_(function () { appendRows_(ensureSheet_('R_' + p.pair, RATING_HEAD), rows); });
@@ -363,10 +387,11 @@ function dashboard_() {
     assigned.forEach(function (u) {
       var done = 0, total = 0, mine = t.r[u.username] || {};
       p.vendors.forEach(function (v) { done += mine[v] || 0; total += expected_(p, v); });
-      progress.push({ rater: u.name, pair: p.pair, source: p.source, target: p.target, done: done, total: total });
+      progress.push({ username: u.username, rater: u.name, last: t.last[u.username] || '', pair: p.pair, source: p.source, target: p.target, done: done, total: total });
     });
   });
   vendors.sort();
+  var names = vendors.length ? labels_(vendors) : {};
   var langs = Object.keys(languages).sort().map(function (k) { return languages[k]; });
   return {
     generated: new Date().toISOString(),
@@ -385,19 +410,20 @@ function dashboard_() {
           missing: c.missing, parts: c.parts, complete: c.expected > 0 && c.done >= c.expected
         };
       });
-      return { bidder: v, total: total, cells: out };
+      return { bidder: v, label: names[v], total: total, cells: out };
     })
   };
 }
 
 function detail_(req) {
-  var p = pair_(req.pair), by = {};
+  var p = pair_(req.pair), by = {}, names = labels_(p.vendors);
   latest_(p).forEach(function (x) {
     var k = JSON.stringify([x.qid, x.vendor]);
     (by[k] || (by[k] = [])).push({ rater: x.rater, a: x.a, f: x.f, comment: x.comment });
   });
   return {
     pair: p.pair, source: p.source, target: p.target, vendors: p.vendors,
+    labels: p.vendors.map(function (v) { return names[v]; }),
     questions: readRows_(ss_().getSheetByName('T_' + p.pair)).map(function (r) {
       return {
         qid: String(r[0]), source: String(r[1]),
@@ -425,6 +451,7 @@ function import_(req) {
     if (ratings && ratings.getLastRow() > 1) {
       fail_('Ratings already exist for ' + id + ', so its translations are locked. Delete the tab R_' + id + ' first to start again.');
     }
+    addLabels_(vendors);
     var old = ss_().getSheetByName('T_' + id);
     if (old) ss_().deleteSheet(old);
     appendRows_(ensureSheet_('T_' + id, ['qid', 'source'].concat(vendors)), rows);

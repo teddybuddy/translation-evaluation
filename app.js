@@ -24,6 +24,11 @@
   // Averages are cut, not rounded, so 4.49999 never appears as 4.5.
   function avg(x) { return x === null ? '–' : (Math.floor(x * 1e4 + 1e-6) / 1e4).toFixed(4); }
 
+  function pct(done, total) { return total ? Math.floor(100 * done / total) : 0; }
+  function bar(done, total) {
+    return '<div class="bar" role="img" aria-label="' + pct(done, total) + '% complete"><i style="width:' + (total ? Math.min(100, 100 * done / total) : 0) + '%"></i></div>';
+  }
+
   /* ---------- server ---------- */
 
   async function call(action, body) {
@@ -54,10 +59,10 @@
 
   /* ---------- frame ---------- */
 
-  var VIEWS = { dashboard: ['Dashboard', dashboard], questions: ['Question-wise', questions], import: ['Import', importView], home: ['My languages', home] };
+  var VIEWS = { dashboard: ['Dashboard', dashboard], progress: ['Progress', progress], questions: ['Question-wise', questions], import: ['Import', importView], home: ['My languages', home] };
 
   function frame() {
-    var tabs = !session ? [] : session.user.role === 'admin' ? ['dashboard', 'questions', 'import'] : ['home'];
+    var tabs = !session ? [] : session.user.role === 'admin' ? ['dashboard', 'progress', 'questions', 'import'] : ['home'];
     $('#top').innerHTML = (DEMO ? '<p class="demo" style="margin:0">Demo with made-up bidders and sentences. Nothing is saved.</p>' : '') +
       '<div><strong>Translation Evaluation</strong><nav>' + tabs.map(function (t) {
         return '<button data-go="' + t + '"' + (t === view ? ' aria-current="page"' : '') + '>' + VIEWS[t][0] + '</button>';
@@ -139,7 +144,7 @@
     app.innerHTML = '<div class="narrow"><h1>My languages</h1><p class="soft">Choose a language to rate. You can stop and return at any time.</p>' +
       (list.length ? '' : '<p class="panel">No translations are assigned to you yet. Please contact the administrator.</p>') +
       list.map(function (l) {
-        return '<button class="pair" data-lang="' + esc(l.target) + '"><span class="grow cap"><b>' + esc(l.target) + '</b><br><span class="small soft">From ' + l.pairs.map(function (p) { return esc(p.source); }).join(' and ') + '</span></span><progress max="' + l.total + '" value="' + l.done + '"></progress><span class="small">' +
+        return '<button class="pair" data-lang="' + esc(l.target) + '"><span class="grow cap"><b>' + esc(l.target) + '</b><br><span class="small soft">From ' + l.pairs.map(function (p) { return esc(p.source); }).join(' and ') + '</span></span>' + bar(l.done, l.total) + '<span class="small">' +
           (l.total && l.done >= l.total ? 'Complete' : l.done + ' of ' + l.total + ' translations') + '</span></button>';
       }).join('') + '</div>';
     app.querySelectorAll('[data-lang]').forEach(function (b) { b.onclick = function () { open(langs[b.dataset.lang]); }; });
@@ -189,13 +194,13 @@
     app.innerHTML = '<div class="narrow"><div class="row" style="margin-bottom:12px"><h1 class="grow cap">' + esc(work.target) + '</h1>' +
       '<label class="small">Question <select id="jump">' + qs.map(function (x, i) {
         return '<option value="' + i + '"' + (i === at ? ' selected' : '') + '>' + (i + 1) + ' of ' + qs.length + (complete(x) ? ' ✓' : '') + '</option>';
-      }).join('') + '</select></label></div>' + scaleTable() +
+      }).join('') + '</select></label></div><div class="row small" style="margin-bottom:12px"><span class="grow" id="bar"></span><span id="count"></span></div>' + scaleTable() +
       '<div class="panel source">' + q.parts.map(function (p) {
         return '<div class="small soft cap">' + esc(p.language) + ' source</div><div class="text" dir="auto">' + esc(p.text) + '</div>';
       }).join('') + '</div>' +
       q.parts.map(function (p) {
-        return '<h2 class="cap">' + esc(work.target) + ' <span style="text-transform:none">translated from</span> ' + esc(p.language) + '</h2>' + (p.items.length ? '' : '<p class="soft">No translations for this question.</p>') + p.items.map(function (t, n) {
-          var i = q.items.indexOf(t), name = 'Translation ' + (n + 1);
+        return '<h2 class="cap">' + esc(work.target) + ' <span style="text-transform:none">translated from</span> ' + esc(p.language) + '</h2>' + (p.items.length ? '' : '<p class="soft">No translations for this question.</p>') + p.items.map(function (t) {
+          var i = q.items.indexOf(t), name = 'Bidder ' + esc(t.slot);
           return '<section class="panel item"><h3>' + name + '</h3><div class="text" dir="auto">' + esc(t.text) + '</div><div class="rates">' +
             rate(i, 'a', 'Adequacy', t.a) + rate(i, 'f', 'Fluency', t.f) + '</div><input type="text" maxlength="2000" dir="auto" data-c="' + i + '" placeholder="Comment (optional)" aria-label="Comment on ' + name + ' from ' + esc(p.language) + '" value="' + esc(t.comment) + '"></section>';
         }).join('');
@@ -205,6 +210,10 @@
     function left() {
       var n = q.items.filter(function (t) { return !t.a || !t.f; }).length;
       $('#left').textContent = n ? n + ' of ' + q.items.length + ' translations still need ratings' : 'All translations rated';
+      var done = 0, total = 0;
+      qs.forEach(function (x) { x.items.forEach(function (t) { total++; if (t.a && t.f) done++; }); });
+      $('#bar').innerHTML = bar(done, total);
+      $('#count').textContent = done + ' of ' + total + ' translations rated';
     }
     left();
     app.querySelectorAll('[data-k]').forEach(function (r) {
@@ -266,10 +275,11 @@
 
   var KEY = '<div class="key"><span><i class="m15"></i>15 marks: 4.5 or above</span><span><i class="m10"></i>10 marks: 4.0 to below 4.5</span><span><i class="m5"></i>5 marks: 3.5 to below 4.0</span><span><i class="m0"></i>0 marks: below 3.5</span></div>';
 
-  async function dashboard(here) {
+  // Draws a screen from the dashboard data and keeps it up to date.
+  async function live(here, draw) {
     var d = await call('dashboard');
     if (!here()) return;
-    drawDashboard(d);
+    draw(d);
     (function wait() {
       timer = setTimeout(async function () {
         if (!here()) return;
@@ -277,17 +287,58 @@
           try {
             var fresh = await call('dashboard');
             if (!here()) return;
-            var x = $('.heat') ? $('.heat').scrollLeft : 0;
-            drawDashboard(fresh);
-            if ($('.heat')) $('.heat').scrollLeft = x;
+            var x = $('.scroll') ? $('.scroll').scrollLeft : 0;
+            draw(fresh);
+            if ($('.scroll')) $('.scroll').scrollLeft = x;
           } catch (e) {
             if (!here()) return;
-            $('#when').textContent = 'Update failed. Trying again shortly.';
+            if ($('#when')) $('#when').textContent = 'Update failed. Trying again shortly.';
           }
         }
         wait();
       }, REFRESH_MS);
     })();
+  }
+
+  function dashboard(here) { return live(here, drawDashboard); }
+  function progress(here) { return live(here, drawProgress); }
+
+  function drawProgress(d) {
+    var when = '<div class="row"><h1 class="grow">Progress</h1><span class="small soft" id="when">Updated ' + new Date(d.generated).toLocaleTimeString() + '</span></div>';
+    if (!d.languages.length) { app.innerHTML = when + '<p>No translations yet. Use Import to load the bidder folders.</p>'; return; }
+    // One row per expert and language, adding up the English and Hindi sources.
+    var rows = {}, langs = {}, people = {}, done = 0, total = 0;
+    d.languages.forEach(function (l) { langs[l.language] = { language: l.language, done: 0, total: 0, experts: 0, finished: 0 }; });
+    d.progress.forEach(function (p) {
+      var k = p.target + '|' + p.username;
+      var r = rows[k] || (rows[k] = { rater: p.rater, username: p.username, target: p.target, done: 0, total: 0, last: '' });
+      r.done += p.done;
+      r.total += p.total;
+      if (p.last > r.last) r.last = p.last;
+    });
+    rows = Object.keys(rows).sort().map(function (k) { return rows[k]; });
+    rows.forEach(function (r) {
+      var l = langs[r.target], u = people[r.username] || (people[r.username] = { done: 0, total: 0 });
+      [l, u].forEach(function (x) { x.done += r.done; x.total += r.total; });
+      l.experts++;
+      if (r.done >= r.total) l.finished++;
+      done += r.done;
+      total += r.total;
+    });
+    langs = Object.keys(langs).sort().map(function (k) { return langs[k]; });
+    people = Object.keys(people).map(function (k) { return people[k]; });
+    var count = function (list, fn) { return list.filter(fn).length; };
+    var tile = function (value, label) { return '<div class="panel tile"><b>' + value + '</b><span class="small soft">' + label + '</span></div>'; };
+    app.innerHTML = when + '<div class="tiles">' +
+      tile(pct(done, total) + '%', done + ' of ' + total + ' ratings done') +
+      tile(count(langs, function (l) { return l.total && l.done >= l.total; }) + ' of ' + langs.length, 'languages complete') +
+      tile(count(people, function (u) { return u.done >= u.total; }) + ' of ' + people.length, 'experts finished') +
+      tile(count(people, function (u) { return !u.done; }), 'experts not started') + '</div>' +
+      '<h2>By language</h2><div class="scroll"><table><tr><th>Language</th><th>Progress</th><th class="n">Done</th><th class="n">Ratings</th><th class="n">Experts finished</th></tr>' + langs.map(function (l) {
+        return '<tr><th class="cap">' + esc(l.language) + '</th>' + (l.experts ? '<td>' + bar(l.done, l.total) + '</td><td class="n">' + pct(l.done, l.total) + '%</td><td class="n">' + l.done + ' of ' + l.total + '</td><td class="n">' + l.finished + ' of ' + l.experts + '</td>' : '<td colspan="4" class="warn">No expert assigned. Add one in the Users tab of the Google Sheet.</td>') + '</tr>';
+      }).join('') + '</table></div><h2>By expert</h2>' + (rows.length ? '<div class="scroll"><table><tr><th>Expert</th><th>Language</th><th>Progress</th><th class="n">Done</th><th class="n">Left</th><th>Status</th><th>Last rating</th></tr>' + rows.map(function (r) {
+        return '<tr><th>' + esc(r.rater) + '</th><td class="cap">' + esc(r.target) + '</td><td>' + bar(r.done, r.total) + '</td><td class="n">' + pct(r.done, r.total) + '%</td><td class="n">' + (r.total - r.done) + '</td><td>' + (r.done >= r.total ? 'Finished' : r.done ? 'In progress' : 'Not started') + '</td><td>' + (r.last ? new Date(r.last).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '–') + '</td></tr>';
+      }).join('') + '</table></div>' : '<p class="warn">No experts are assigned yet.</p>');
   }
 
   function drawDashboard(d) {
@@ -300,16 +351,13 @@
       '<div class="scroll heat"><table><thead><tr><th>Bidder</th><th>Total marks</th>' + d.languages.map(function (l) {
         return '<th class="cap">' + esc(l.language) + '<br><span class="soft" style="font-weight:400;text-transform:none">' + l.raters + ' expert' + (l.raters === 1 ? '' : 's') + '</span></th>';
       }).join('') + '</tr></thead><tbody>' + d.bidders.map(function (b) {
-        return '<tr><th>' + esc(b.bidder) + '</th><td><b>' + b.total + '</b><small class="soft">of ' + 15 * d.languages.length + '</small>' + (b.cells.every(function (c) { return !c || c.complete; }) ? '' : '<small class="soft">provisional</small>') + '</td>' + b.cells.map(function (c) {
+        return '<tr><th>' + esc(b.bidder) + '<br><span class="soft" style="font-weight:400">Bidder ' + esc(b.label) + '</span></th><td><b>' + b.total + '</b><small class="soft">of ' + 15 * d.languages.length + '</small>' + (b.cells.every(function (c) { return !c || c.complete; }) ? '' : '<small class="soft">provisional</small>') + '</td>' + b.cells.map(function (c) {
           if (!c) return '<td class="none">No file</td>';
           var tip = Object.keys(c.parts).map(function (s) { return 'From ' + s + ': ' + avg(c.parts[s]); }).join('\n') + '\nRated: ' + c.done + ' of ' + c.expected + (c.missing ? '\nBlank translations: ' + c.missing : '');
           var status = c.complete ? 'Final' : c.expected ? Math.floor(100 * c.done / c.expected) + '% rated' : 'No expert';
           return '<td title="' + esc(tip) + '" class="' + (c.marks === null ? 'none' : 'm' + c.marks) + '"><b>' + (c.marks === null ? '–' : c.marks) + '</b><small>' + avg(c.average) + '</small><small>' + status + '</small>' + (c.missing ? '<small>' + c.missing + ' blank</small>' : '') + '</td>';
         }).join('') + '</tr>';
-      }).join('') + '</tbody></table></div><h2>Expert progress</h2>' +
-      (d.progress.length ? '<div class="scroll"><table><tr><th>Expert</th><th>Language pair</th><th>Progress</th><th class="n">Translations rated</th></tr>' + d.progress.map(function (p) {
-        return '<tr><th>' + esc(p.rater) + '</th><td class="cap">' + esc(p.source) + ' → ' + esc(p.target) + '</td><td><progress max="' + p.total + '" value="' + p.done + '"></progress></td><td class="n">' + p.done + ' of ' + p.total + '</td></tr>';
-      }).join('') + '</table></div>' : '<p class="warn">No evaluators cover these languages. Add them in the Users tab of the Google Sheet.</p>');
+      }).join('') + '</tbody></table></div>';
     $('#csv').onclick = function () {
       var rows = [['bidder', 'language', 'average', 'marks', 'rated', 'expected', 'blank_translations', 'status']];
       d.bidders.forEach(function (b) {
@@ -347,7 +395,7 @@
     }
 
     function table(d) {
-      $('#result').innerHTML = '<div class="scroll heat q"><table><thead><tr><th>Question</th><th>Source</th>' + d.vendors.map(function (v) { return '<th>' + esc(v) + '</th>'; }).join('') + '</tr></thead><tbody>' + d.questions.map(function (q, i) {
+      $('#result').innerHTML = '<div class="scroll heat q"><table><thead><tr><th>Question</th><th>Source</th>' + d.vendors.map(function (v, i) { return '<th>' + esc(v) + '<br><span class="soft" style="font-weight:400">Bidder ' + esc(d.labels[i]) + '</span></th>'; }).join('') + '</tr></thead><tbody>' + d.questions.map(function (q, i) {
         var isOpen = openIds.has(q.qid);
         return '<tr><th><button data-q="' + i + '" aria-expanded="' + isOpen + '">' + esc(q.qid) + '</button></th><td dir="auto" style="text-align:start">' + esc(q.source) + '</td>' + q.cells.map(function (c) {
           if (!c.text.trim()) return '<td class="none">Blank</td>';
