@@ -78,11 +78,11 @@ var Demo = (function () {
     api.setup();
     api.sheets.Users.d.splice(1, 1,
       ['admin', 'Demo administrator', 'admin', '*', 'demo', '', '', 'yes'],
-      ['expert1', 'Demo expert 1', 'evaluator', 'hindi, tamil, urdu', 'demo', '', '', 'yes'],
+      ['expert1', 'Demo expert 1', 'evaluator', 'assamese, hindi, urdu', 'demo', '', '', 'yes'],
       ['expert2', 'Demo expert 2', 'evaluator', '*', 'demo', '', '', 'yes']);
     var files = [];
     for (var v of ['alphatrans', 'betalingo', 'gammatext']) {
-      for (var p of ['english_hindi', 'english_urdu', 'hindi_tamil']) {
+      for (var p of ['english_assamese', 'hindi_assamese', 'english_hindi', 'english_urdu']) {
         var path = 'sample-data/' + v + '/' + v + '_' + p + '.csv', blob = await (await get(path)).blob();
         var file = new File([blob], v + '_' + p + '.csv');
         file.path = path;

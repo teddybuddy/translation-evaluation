@@ -64,8 +64,10 @@ async function until(fn, what) { for (var i = 0; i < 200; i++) { var x = fn(); i
   f.src = '../index.html?demo'; await new Promise(r => f.onload = r);
   var w = f.contentWindow, d = w.document, q = s => d.querySelector(s); w.onerror = m => errs.push(m); w.addEventListener('unhandledrejection', e => errs.push(e.reason)); w.confirm = () => true;
   var login = async u => { var x = await until(() => q('form'), 'form'); x.u.value = u; x.p.value = 'demo'; x.querySelector('button').click(); };
-  await login('expert1'); (await until(() => q('[data-pair=english_urdu]'), 'pairs')).click();
+  await login('expert1'); (await until(() => q('[data-lang=assamese]'), 'pairs')).click();
   await until(() => q('.item'), 'items'); ok(!/alphatrans|betalingo/.test(d.body.innerHTML), 'UI hides bidder names');
+  ok([...d.querySelectorAll('.source .text')].map(x => x.textContent.slice(0, 5)).join() === 'The t,रेलगा' && [...d.querySelectorAll('main h2')].map(x => x.textContent).join() === 'assamese translated from english,assamese translated from hindi' && d.querySelectorAll('.item').length === 6, 'UI shows both sources, then translations from each');
+  ok(d.querySelectorAll('[data-lang]').length === 0 && d.querySelector('#jump').options.length === 3, 'UI joins sources on question id');
   for (var n = 1; n <= 3; n++) {
     await until(() => q('#jump') && q('#jump').value == n - 1, 'question ' + n);
     d.querySelectorAll('input[value="5"]').forEach(x => x.click());
@@ -73,7 +75,7 @@ async function until(fn, what) { for (var i = 0; i < 200; i++) { var x = fn(); i
     q('#next').click();
   }
   if (location.hash !== '#eval') {
-    await until(() => q('[data-pair=english_urdu]'), 'home'); ok(/Complete/.test(q('[data-pair=english_urdu]').textContent), 'UI pair completed');
+    await until(() => q('[data-lang=assamese]'), 'home'); ok(/Complete/.test(q('[data-lang=assamese]').textContent), 'UI language completed');
     q('#out').click(); await login('admin'); await until(() => q('.heat td b'), 'dashboard');
     ok(/Final/.test(q('.heat').textContent) && d.querySelectorAll('.heat tbody tr').length === 3, 'UI dashboard updated');
     if (location.hash !== '#dash') {

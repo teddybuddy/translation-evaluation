@@ -125,25 +125,44 @@
   /* ---------- evaluators ---------- */
 
   async function home(here) {
-    var list = await call('pairs');
+    var pairs = await call('pairs');
     if (!here()) return;
-    app.innerHTML = '<div class="narrow"><h1>My languages</h1><p class="soft">Choose a language pair to rate. You can stop and return at any time.</p>' +
+    // One entry per target language: its English and Hindi sources are rated together.
+    var langs = {};
+    pairs.sort(function (a, b) { return a.source < b.source ? -1 : 1; }).forEach(function (p) {
+      var l = langs[p.target] || (langs[p.target] = { target: p.target, pairs: [], done: 0, total: 0 });
+      l.pairs.push(p);
+      l.done += p.done;
+      l.total += p.total;
+    });
+    var list = Object.keys(langs).sort().map(function (k) { return langs[k]; });
+    app.innerHTML = '<div class="narrow"><h1>My languages</h1><p class="soft">Choose a language to rate. You can stop and return at any time.</p>' +
       (list.length ? '' : '<p class="panel">No translations are assigned to you yet. Please contact the administrator.</p>') +
-      list.map(function (p) {
-        return '<button class="pair" data-pair="' + esc(p.pair) + '"><b class="grow cap">' + esc(p.source) + ' → ' + esc(p.target) + '</b><progress max="' + p.total + '" value="' + p.done + '"></progress><span class="small">' +
-          (p.total && p.done >= p.total ? 'Complete' : p.done + ' of ' + p.total + ' translations') + '</span></button>';
+      list.map(function (l) {
+        return '<button class="pair" data-lang="' + esc(l.target) + '"><span class="grow cap"><b>' + esc(l.target) + '</b><br><span class="small soft">From ' + l.pairs.map(function (p) { return esc(p.source); }).join(' and ') + '</span></span><progress max="' + l.total + '" value="' + l.done + '"></progress><span class="small">' +
+          (l.total && l.done >= l.total ? 'Complete' : l.done + ' of ' + l.total + ' translations') + '</span></button>';
       }).join('') + '</div>';
-    app.querySelectorAll('[data-pair]').forEach(function (b) { b.onclick = function () { open(b.dataset.pair); }; });
+    app.querySelectorAll('[data-lang]').forEach(function (b) { b.onclick = function () { open(langs[b.dataset.lang]); }; });
   }
 
-  async function open(pair) {
+  // Loads every source for one target language and joins them on the question id.
+  async function open(lang) {
     var id = ++visit;
     app.innerHTML = '<p class="soft">Loading…</p>';
     try {
-      var d = await call('load', { pair: pair });
+      var loaded = await Promise.all(lang.pairs.map(function (p) { return call('load', { pair: p.pair }); }));
       if (id !== visit) return;
-      work = d;
-      var first = d.questions.findIndex(function (q) { return !complete(q); });
+      var byId = new Map();
+      loaded.forEach(function (d) {
+        d.questions.forEach(function (q) {
+          if (!byId.has(q.qid)) byId.set(q.qid, { qid: q.qid, parts: [], items: [] });
+          var all = byId.get(q.qid);
+          all.parts.push({ pair: d.pair, language: d.source, text: q.source, items: q.items });
+          q.items.forEach(function (t) { t.pair = d.pair; all.items.push(t); });
+        });
+      });
+      work = { target: lang.target, questions: [...byId.values()] };
+      var first = work.questions.findIndex(function (q) { return !complete(q); });
       show(first < 0 ? 0 : first);
     } catch (e) {
       if (session && id === visit) { toast(e.message); go('home'); }
@@ -167,14 +186,19 @@
   function show(at) {
     var qs = work.questions, q = qs[at], last = at === qs.length - 1;
     work.at = at;
-    app.innerHTML = '<div class="narrow"><div class="row" style="margin-bottom:12px"><h1 class="grow cap">' + esc(work.source) + ' → ' + esc(work.target) + '</h1>' +
+    app.innerHTML = '<div class="narrow"><div class="row" style="margin-bottom:12px"><h1 class="grow cap">' + esc(work.target) + '</h1>' +
       '<label class="small">Question <select id="jump">' + qs.map(function (x, i) {
         return '<option value="' + i + '"' + (i === at ? ' selected' : '') + '>' + (i + 1) + ' of ' + qs.length + (complete(x) ? ' ✓' : '') + '</option>';
       }).join('') + '</select></label></div>' + scaleTable() +
-      '<div class="panel source"><div class="small soft">Source</div><div dir="auto">' + esc(q.source) + '</div></div>' +
-      q.items.map(function (t, i) {
-        return '<section class="panel item"><h3>Translation ' + (i + 1) + '</h3><div class="text" dir="auto">' + esc(t.text) + '</div><div class="rates">' +
-          rate(i, 'a', 'Adequacy', t.a) + rate(i, 'f', 'Fluency', t.f) + '</div><input type="text" maxlength="2000" dir="auto" data-c="' + i + '" placeholder="Comment (optional)" aria-label="Comment on translation ' + (i + 1) + '" value="' + esc(t.comment) + '"></section>';
+      '<div class="panel source">' + q.parts.map(function (p) {
+        return '<div class="small soft cap">' + esc(p.language) + ' source</div><div class="text" dir="auto">' + esc(p.text) + '</div>';
+      }).join('') + '</div>' +
+      q.parts.map(function (p) {
+        return '<h2 class="cap">' + esc(work.target) + ' <span style="text-transform:none">translated from</span> ' + esc(p.language) + '</h2>' + (p.items.length ? '' : '<p class="soft">No translations for this question.</p>') + p.items.map(function (t, n) {
+          var i = q.items.indexOf(t), name = 'Translation ' + (n + 1);
+          return '<section class="panel item"><h3>' + name + '</h3><div class="text" dir="auto">' + esc(t.text) + '</div><div class="rates">' +
+            rate(i, 'a', 'Adequacy', t.a) + rate(i, 'f', 'Fluency', t.f) + '</div><input type="text" maxlength="2000" dir="auto" data-c="' + i + '" placeholder="Comment (optional)" aria-label="Comment on ' + name + ' from ' + esc(p.language) + '" value="' + esc(t.comment) + '"></section>';
+        }).join('');
       }).join('') +
       '<div class="row"><button id="prev"' + (at ? '' : ' disabled') + '>Previous</button><span class="grow small soft" id="left"></span><button class="main" id="next">' + (last ? 'Save and finish' : 'Save and next') + '</button></div></div>';
 
@@ -206,7 +230,7 @@
       if (!last) return move(at + 1);
       leave(function () {
         var open = qs.filter(function (x) { return !complete(x); }).length;
-        toast(open ? 'Saved. ' + open + ' question(s) still need ratings.' : 'Saved. This language pair is complete.');
+        toast(open ? 'Saved. ' + open + ' question(s) still need ratings.' : 'Saved. This language is complete.');
         go('home');
       });
     };
@@ -221,8 +245,13 @@
     controls.forEach(function (x) { x.disabled = true; });
     if ($('#left')) $('#left').textContent = 'Saving…';
     try {
-      await call('save', { pair: work.pair, qid: q.qid, ratings: ready.map(function (t) { return { slot: t.slot, a: t.a, f: t.f, comment: t.comment }; }) });
-      ready.forEach(function (t) { t.dirty = false; });
+      // Each source is stored separately, so mark each part saved as it succeeds.
+      for (var p of q.parts) {
+        var mine = ready.filter(function (t) { return t.pair === p.pair; });
+        if (!mine.length) continue;
+        await call('save', { pair: p.pair, qid: q.qid, ratings: mine.map(function (t) { return { slot: t.slot, a: t.a, f: t.f, comment: t.comment }; }) });
+        mine.forEach(function (t) { t.dirty = false; });
+      }
       return true;
     } catch (e) {
       toast('Not saved. ' + e.message);

@@ -49,7 +49,9 @@ bids/
 
 Each CSV needs a header row with `id`, `source` and `translation`. UTF-8 and UTF-16 are accepted. Without an `id` column, rows are matched by position. Files whose source text does not line up are reported and block the import.
 
-To rate a sample, enter the number of questions and a seed. Every bidder gets the same questions. Once a pair has ratings, its translations are locked.
+Use the same `id` for a question in the English and Hindi files. An expert sees both sources together, then the translations from English, then those from Hindi. The import cannot check that an English and a Hindi sentence with the same id mean the same thing.
+
+To rate a sample, enter the number of questions and a seed. Every bidder and source language gets the same question ids. Once a pair has ratings, its translations are locked.
 
 ## Scoring
 
