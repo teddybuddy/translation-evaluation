@@ -51,7 +51,7 @@ acme_technologies/      vendor_english_assamese.csv, vendor_hindi_assamese.csv, 
 - If a bidder has the same language file in two folders, such as two runs, the import stops until you untick one.
 - Rows are matched by `id` only. Bidder files do not repeat the source text, so the import cannot detect a translation placed against the wrong id.
 
-A question and its options are rated together as one translation. An expert sees the English and Hindi sources, a reference translation they can open, then the translations from English and those from Hindi. For English to Hindi, the Hindi source is the reference unless there is a `reference_hindi.csv`.
+A question and its options are rated together as one translation. An expert sees the English and Hindi sources, and the reference translation, which stay in view while scrolling, then a card for each translation, first from English and then from Hindi. For English to Hindi, the Hindi source is the reference unless there is a `reference_hindi.csv`.
 
 Adding a bidder does not change the others, even after rating has started. A bidder without ratings can be replaced or removed. One with ratings is locked.
 

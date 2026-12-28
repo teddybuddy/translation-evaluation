@@ -129,12 +129,17 @@ async function fresh(api, src, ref, file, T, good) {
   await login('expert1'); (await until(() => q('[data-lang=assamese]'), 'pairs')).click();
   await until(() => q('.item'), 'items'); ok(!/alphatrans|betalingo/.test(d.body.innerHTML), 'UI hides bidder names');
   ok([...d.querySelectorAll('.item h3')].map(x => x.textContent).join() === 'Bidder A,Bidder B,Bidder C,Bidder A,Bidder B,Bidder C' && /^0 of 18/.test(q('#count').textContent), 'UI bidder labels and progress count');
-  ok([...d.querySelectorAll('.sources .text')].map(x => x.textContent.slice(0, 5)).join() === 'The t,रेलगा' && [...d.querySelectorAll('main h2')].map(x => x.textContent).join() === 'assamese translated from english,assamese translated from hindi' && d.querySelectorAll('.item').length === 6, 'UI shows both sources, then translations from each');
-  ok(q('#ref') && !q('#ref').open && /\(D\) 8:00/.test(q('.item .text').textContent), 'UI has closed reference and options'); q('#ref').open = true; await new Promise(r => setTimeout(r, 100));
+  ok([...d.querySelectorAll('.src .text')].map(x => x.textContent.slice(0, 5)).join() === 'The t,रेलगा' && [...d.querySelectorAll('main h2')].map(x => x.textContent).join() === 'assamese translated from english,assamese translated from hindi' && d.querySelectorAll('.item').length === 6, 'UI shows both sources, then translations from each');
+  var box = [...d.querySelectorAll('.item')].map(x => x.getBoundingClientRect()); ok(w.innerWidth < 1100 || (box[0].top === box[1].top && box[1].left >= box[0].right && box[0].height === box[1].height), 'UI translation cards side by side');
+  var radio = k => q('[data-i="0"][data-k=' + k + '][value="4"]'), st = () => q('#st0').textContent; var s0 = st(); radio('a').click(); var s1 = st(); radio('f').click();
+  ok(s0 === 'Not rated' && s1 === 'Fluency needed' && /Rated/.test(st()) && q('.item').classList.contains('done') && d.querySelectorAll('.done').length === 1, 'UI card shows what is still needed');
+  ok(q('#ref') && q('#ref').open && /\(D\) 8:00/.test(q('.item .text').textContent), 'UI has open reference and options');
+  w.scrollTo(0, 400); await new Promise(r => setTimeout(r, 100)); ok(w.scrollY > 200 && Math.abs(q('.sources').getBoundingClientRect().top) < 1 && q('.sources').contains(q('#ref')) && Math.abs(q('.foot').getBoundingClientRect().bottom - w.innerHeight) < 2, 'UI sources, reference and save bar stay in view'); w.scrollTo(0, 0);
   ok(d.querySelectorAll('[data-lang]').length === 0 && d.querySelector('#jump').options.length === 3, 'UI joins sources on question id');
   for (var n = 1; n <= 3; n++) {
     await until(() => q('#jump') && q('#jump').value == n - 1, 'question ' + n);
-    if (n === 2) ok(q('#ref').open, 'UI reference stays open');
+    if (n === 2) { ok(q('#ref').open, 'UI reference stays open'); q('#ref').open = false; await new Promise(r => setTimeout(r, 100)); }
+    if (n === 3) ok(!q('#ref').open, 'UI closed reference stays closed');
     d.querySelectorAll('input[value="5"]').forEach(x => x.click());
     if (location.hash === '#eval') { await new Promise(r => setTimeout(r, 50)); break; }
     q('#next').click();

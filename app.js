@@ -141,12 +141,12 @@
       l.total += p.total;
     });
     var list = Object.keys(langs).sort().map(function (k) { return langs[k]; });
-    app.innerHTML = '<div class="narrow"><h1>My languages</h1><p class="soft">Choose a language to rate. You can stop and return at any time.</p>' +
+    app.innerHTML = '<div><h1>My languages</h1><p class="soft">Choose a language to rate. You can stop and return at any time.</p>' +
       (list.length ? '' : '<p class="panel">No translations are assigned to you yet. Please contact the administrator.</p>') +
-      list.map(function (l) {
-        return '<button class="pair" data-lang="' + esc(l.target) + '"><span class="grow cap"><b>' + esc(l.target) + '</b><br><span class="small soft">From ' + l.pairs.map(function (p) { return esc(p.source); }).join(' and ') + '</span></span>' + bar(l.done, l.total) + '<span class="small">' +
-          (l.total && l.done >= l.total ? 'Complete' : l.done + ' of ' + l.total + ' translations') + '</span></button>';
-      }).join('') + '</div>';
+      '<div class="cards">' + list.map(function (l) {
+        return '<button class="panel pair" data-lang="' + esc(l.target) + '"><span class="cap"><b>' + esc(l.target) + '</b><br><span class="small soft">From ' + l.pairs.map(function (p) { return esc(p.source); }).join(' <span style="text-transform:none">and</span> ') + '</span></span>' + bar(l.done, l.total) + '<span class="small">' +
+          (l.total && l.done >= l.total ? 'Complete' : l.done + ' of ' + l.total + ' translations rated') + '</span></button>';
+      }).join('') + '</div></div>';
     app.querySelectorAll('[data-lang]').forEach(function (b) { b.onclick = function () { open(langs[b.dataset.lang]); }; });
   }
 
@@ -167,7 +167,7 @@
           q.items.forEach(function (t) { t.pair = d.pair; all.items.push(t); });
         });
       });
-      work = { target: lang.target, questions: [...byId.values()] };
+      work = { ref: true, target: lang.target, questions: [...byId.values()] };
       var first = work.questions.findIndex(function (q) { return !complete(q); });
       show(first < 0 ? 0 : first);
     } catch (e) {
@@ -192,23 +192,28 @@
   function show(at) {
     var qs = work.questions, q = qs[at], last = at === qs.length - 1;
     work.at = at;
-    app.innerHTML = '<div class="narrow wide"><div class="row" style="margin-bottom:12px"><h1 class="grow cap">' + esc(work.target) + '</h1>' +
+    app.innerHTML = '<div><div class="row" style="margin-bottom:12px"><h1 class="grow cap">' + esc(work.target) + '</h1>' +
       '<label class="small">Question <select id="jump">' + qs.map(function (x, i) {
         return '<option value="' + i + '"' + (i === at ? ' selected' : '') + '>' + (i + 1) + ' of ' + qs.length + (complete(x) ? ' ✓' : '') + '</option>';
       }).join('') + '</select></label></div><div class="row small" style="margin-bottom:12px"><span class="grow" id="bar"></span><span id="count"></span></div>' + scaleTable() +
-      '<div class="panel source"><div class="sources">' + q.parts.map(function (p) {
-        return '<div><div class="small soft cap">' + esc(p.language) + ' source</div><div class="text" dir="auto">' + esc(p.text) + '</div></div>';
-      }).join('') + '</div>' + (q.reference ? '<details id="ref"' + (work.ref ? ' open' : '') + '><summary class="small">Reference translation</summary><div class="text" dir="auto">' + esc(q.reference) + '</div></details>' : '') + '</div>' +
+      '<div class="sources">' + q.parts.map(function (p) {
+        return '<div class="panel src"><div class="tag cap">' + esc(p.language) + ' source</div><div class="text" dir="auto">' + esc(p.text) + '</div></div>';
+      }).join('') + (q.reference ? '<details class="panel" id="ref"' + (work.ref ? ' open' : '') + '><summary class="tag">Reference translation</summary><div class="text" dir="auto">' + esc(q.reference) + '</div></details>' : '') + '</div>' +
       q.parts.map(function (p) {
-        return '<h2 class="cap">' + esc(work.target) + ' <span style="text-transform:none">translated from</span> ' + esc(p.language) + '</h2>' + (p.items.length ? '' : '<p class="soft">No translations for this question.</p>') + p.items.map(function (t) {
+        return '<h2 class="cap">' + esc(work.target) + ' <span style="text-transform:none">translated from</span> ' + esc(p.language) + '</h2>' + (p.items.length ? '' : '<p class="soft">No translations for this question.</p>') + '<div class="cards">' + p.items.map(function (t) {
           var i = q.items.indexOf(t), name = 'Bidder ' + esc(t.slot);
-          return '<section class="panel item"><h3>' + name + '</h3><div class="text" dir="auto">' + esc(t.text) + '</div><div class="rates">' +
+          return '<section class="panel item"><header><h3>' + name + '</h3><span class="state" id="st' + i + '"></span></header><div class="text" dir="auto">' + esc(t.text) + '</div><div class="rates">' +
             rate(i, 'a', 'Adequacy', t.a) + rate(i, 'f', 'Fluency', t.f) + '</div><input type="text" maxlength="2000" dir="auto" data-c="' + i + '" placeholder="Comment (optional)" aria-label="Comment on ' + name + ' from ' + esc(p.language) + '" value="' + esc(t.comment) + '"></section>';
-        }).join('');
+        }).join('') + '</div>';
       }).join('') +
-      '<div class="row"><button id="prev"' + (at ? '' : ' disabled') + '>Previous</button><span class="grow small soft" id="left"></span><button class="main" id="next">' + (last ? 'Save and finish' : 'Save and next') + '</button></div></div>';
+      '<div class="panel row foot"><button id="prev"' + (at ? '' : ' disabled') + '>Previous</button><span class="grow small soft" id="left"></span><button class="main" id="next">' + (last ? 'Save and finish' : 'Save and next') + '</button></div></div>';
 
     function left() {
+      q.items.forEach(function (t, i) {
+        var el = $('#st' + i), both = t.a && t.f;
+        el.textContent = both ? '✓ Rated' : t.a ? 'Fluency needed' : t.f ? 'Adequacy needed' : 'Not rated';
+        el.closest('.item').classList.toggle('done', !!both);
+      });
       var n = q.items.filter(function (t) { return !t.a || !t.f; }).length;
       $('#left').textContent = n ? n + ' of ' + q.items.length + ' translations still need ratings' : 'All translations rated';
       var done = 0, total = 0;
